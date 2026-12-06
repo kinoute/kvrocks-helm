@@ -10,20 +10,6 @@ SCRIPT_NAME=kvrocks-start
 
 POLL_SECONDS=2
 
-fail() {
-  log "ERROR: $*"
-  exit 1
-}
-
-# The password travels through an inline Redis command in the HAProxy health checks,
-# where whitespace splits arguments and quotes open a string, and through quoted values in
-# both config files.
-validate_password() {
-  case "${KVROCKS_PASSWORD:-}" in
-    *[[:space:]\"\'\\]*) fail "the password must not contain whitespace, quotes or backslashes" ;;
-  esac
-}
-
 render_config() {
   mkdir -p "$(dirname "$KVROCKS_CONF")"
   (
@@ -33,11 +19,9 @@ render_config() {
       # Replicas are announced by name: pod IPs change on every restart.
       printf 'replica-announce-ip %s\n' "$(self_fqdn)"
       printf 'replica-announce-port %s\n' "$KVROCKS_PORT"
-      if [ -n "${KVROCKS_PASSWORD:-}" ]; then
-        # Quoted: an unquoted value is cut at the first '#'.
-        printf 'requirepass "%s"\n' "$KVROCKS_PASSWORD"
-        printf 'masterauth "%s"\n' "$KVROCKS_PASSWORD"
-      fi
+      # Quoted: an unquoted value is cut at the first '#'.
+      printf 'requirepass "%s"\n' "$KVROCKS_PASSWORD"
+      printf 'masterauth "%s"\n' "$KVROCKS_PASSWORD"
     } >"$KVROCKS_CONF.tmp"
   )
   mv "$KVROCKS_CONF.tmp" "$KVROCKS_CONF"
@@ -126,7 +110,7 @@ drop_log_history_of_a_restored_volume() {
   printf 'rocksdb.wal_ttl_seconds 0\nrocksdb.wal_size_limit_mb 0\n' >>"$KVROCKS_CONF"
 }
 
-validate_password
+require_password
 render_config
 
 if [ "$KVROCKS_ARCHITECTURE" = "replication" ]; then

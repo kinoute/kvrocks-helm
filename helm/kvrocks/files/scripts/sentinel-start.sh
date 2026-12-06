@@ -7,6 +7,7 @@ set -eu
 SCRIPT_NAME=sentinel-start
 # shellcheck source=common.sh
 . /scripts/common.sh
+require_password
 
 POLL_SECONDS=1
 
@@ -73,16 +74,12 @@ write_conf() { # $1: master to monitor
       printf 'sentinel announce-hostnames yes\n'
       printf 'sentinel announce-ip %s\n' "$(self_fqdn)"
       printf 'sentinel announce-port %s\n' "$SENTINEL_PORT"
-      if [ -n "${KVROCKS_PASSWORD:-}" ]; then
-        printf 'requirepass "%s"\n' "$KVROCKS_PASSWORD"
-        printf 'sentinel sentinel-pass "%s"\n' "$KVROCKS_PASSWORD"
-      fi
+      printf 'requirepass "%s"\n' "$KVROCKS_PASSWORD"
+      printf 'sentinel sentinel-pass "%s"\n' "$KVROCKS_PASSWORD"
       printf 'sentinel myid %s\n' "$(sentinel_id)"
       printf 'sentinel monitor %s %s %s %s\n' \
         "$SENTINEL_MASTER_NAME" "$1" "$KVROCKS_PORT" "$SENTINEL_QUORUM"
-      if [ -n "${KVROCKS_PASSWORD:-}" ]; then
-        printf 'sentinel auth-pass %s "%s"\n' "$SENTINEL_MASTER_NAME" "$KVROCKS_PASSWORD"
-      fi
+      printf 'sentinel auth-pass %s "%s"\n' "$SENTINEL_MASTER_NAME" "$KVROCKS_PASSWORD"
       printf 'sentinel down-after-milliseconds %s %s\n' \
         "$SENTINEL_MASTER_NAME" "$SENTINEL_DOWN_AFTER_MS"
       printf 'sentinel failover-timeout %s %s\n' \

@@ -18,6 +18,16 @@ log() {
   printf '%s [%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SCRIPT_NAME:-kvrocks}" "$*" >&2 || true
 }
 
+# Both start scripts call it first. The password travels through an inline Redis command in
+# the HAProxy health checks, where whitespace splits arguments and quotes open a string, and
+# through quoted values in both config files.
+require_password() {
+  case "${KVROCKS_PASSWORD:-}" in
+    "") log "ERROR: the password is empty: Kvrocks and Sentinel never start without one. Check the Secret the chart reads it from (auth.existingSecret, auth.secretKey)"; exit 1 ;;
+    *[[:space:]\"\'\\]*) log "ERROR: the password must not contain whitespace, quotes or backslashes"; exit 1 ;;
+  esac
+}
+
 now_ms() {
   date +%s%3N
 }

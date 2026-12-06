@@ -102,6 +102,18 @@ master_repl_offset:0"
   assert_eq "master" "$(start)" "role"
 }
 
+test_an_empty_password_keeps_kvrocks_from_starting() {
+  clean_volume
+  with_data
+  mkdir -p /etc/kvrocks
+  printf 'port 6379\n' >/etc/kvrocks/kvrocks.conf
+  STATUS=0
+  KVROCKS_PASSWORD="" timeout 30 /scripts/kvrocks-start.sh >"$WORLD/out" 2>&1 || STATUS=$?
+  [ "$STATUS" -ne 0 ] || fail "it must not start: $(cat "$WORLD/out")"
+  grep -q "the password is empty" "$WORLD/out" || fail "expected the reason, got: $(cat "$WORLD/out")"
+  [ ! -e /var/lib/kvrocks/conf/kvrocks.conf ] || fail "no config may be written"
+}
+
 test_an_empty_volume_never_becomes_master_while_a_peer_holds_data() {
   clean_volume
   saved_view kv-0.h 4
