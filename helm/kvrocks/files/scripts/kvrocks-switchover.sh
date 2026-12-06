@@ -274,15 +274,21 @@ cleanup() {
 # Fails once the failover timeout is over with no Sentinel naming a new master. That alone
 # does not tell that Sentinel gave up (see failover_abandoned): Sentinels that do not answer
 # may be promoting a replica all the same.
-# Only a view of a later epoch than the one before the request names the master this
-# failover promotes: a Sentinel that missed earlier failovers may still name an older one.
+# Only the views of the newest epoch count, and only once it is later than the one before the
+# request: a Sentinel that missed failovers may still name an older master. Among them, the
+# ones that name this pod are left out: the leader keeps naming it with the new epoch until
+# it switches the master, while its peers already name the promoted replica. One epoch
+# promotes one pod: two other names at the newest epoch tell nothing yet.
 wait_for_new_master() { # $1: config epoch before the request. Prints the new master.
   local master deadline
   deadline=$(($(now_ms) + SENTINEL_FAILOVER_TIMEOUT_MS))
   while [ "$(now_ms)" -lt "$deadline" ]; do
     pause_writes || true
     master=$(views_of_every_sentinel |
-      awk -v epoch="$1" -v self="$(self_fqdn)" '$1 + 0 > epoch + 0 && $2 != self { print $2; exit }')
+      awk -v epoch="$1" -v self="$(self_fqdn)" '
+        NR == 1 { newest = $1 + 0 }
+        $1 + 0 == newest && $2 != self && !($2 in named) { named[$2] = 1; count++; master = $2 }
+        END { if (newest > epoch + 0 && count == 1) print master }')
     if [ -n "$master" ]; then
       printf '%s\n' "$master"
       return 0
