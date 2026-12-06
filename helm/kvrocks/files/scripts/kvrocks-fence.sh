@@ -161,14 +161,15 @@ fence() {
 }
 
 unfence() { # $1: why
-  local holder
+  local holder status=0
   [ "$fenced" = yes ] || return 0
   fenced=no
-  if holder=$(release_hold fencing); then
-    log "$1: writes resumed"
-  else
-    log "$1: writes stay paused, the $holder still holds them"
-  fi
+  holder=$(release_hold fencing) || status=$?
+  case "$status" in
+    0) log "$1: writes resumed" ;;
+    2) log "WARNING: $1, but Kvrocks did not pause writes again for the $holder, which holds them: writes may go through" ;;
+    *) log "$1: writes stay paused, the $holder still holds them" ;;
+  esac
 }
 
 while true; do

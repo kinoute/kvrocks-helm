@@ -53,3 +53,13 @@ $(calls | sed 's/^/      /')" ;;
   [ "$lasts" -gt 50000 ] && [ "$lasts" -le 60000 ] ||
     fail "the pause should last what is left of the handover's, about 60000 ms: $lasts"
 }
+
+# Kvrocks may refuse the pause put back after the unpause: writes then go through.
+test_a_hold_that_could_not_be_put_back_is_told_apart() {
+  repause_refused_while_held_by handover
+  held_by fencing 60000
+  STATUS=0
+  holder=$(release_hold fencing) || STATUS=$?
+  assert_eq 2 "$STATUS" "status"
+  assert_eq "handover" "$holder" "holder"
+}

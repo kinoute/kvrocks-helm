@@ -232,10 +232,13 @@ pause_writes() {
 }
 
 resume_writes() {
-  local holder
-  if ! holder=$(release_hold handover); then
-    log "writes stay paused, the $holder still holds them"
-  fi
+  local holder status=0
+  holder=$(release_hold handover) || status=$?
+  case "$status" in
+    0) ;;
+    2) log "WARNING: the $holder holds writes paused, but Kvrocks did not pause them again after this handover let go: writes may go through" ;;
+    *) log "writes stay paused, the $holder still holds them" ;;
+  esac
 }
 
 release_writes() {

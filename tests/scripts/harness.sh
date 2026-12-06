@@ -143,6 +143,23 @@ pauses() {
   cat "$WORLD/pauses" 2>/dev/null
 }
 
+# Pauses are taken until the first CLIENT UNPAUSE, which comes as $1 takes a pause, and
+# refused after it.
+repause_refused_while_held_by() { # $1: holder
+  handler localhost:6379 "client unpause" <<HANDLER
+touch "\$WORLD/unpaused"
+echo "\$((\$(date +%s%3N) + 60000))" >"\$WRITE_HOLDS_DIR/$1"
+echo OK
+HANDLER
+  handler localhost:6379 "client pause" <<'HANDLER'
+if [ -e "$WORLD/unpaused" ]; then
+  echo "ERR refused"
+else
+  echo OK
+fi
+HANDLER
+}
+
 # --- Assertions ---
 
 fail() {
