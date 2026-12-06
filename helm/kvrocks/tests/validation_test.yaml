@@ -316,6 +316,39 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
+  # --- Settings replication relies on ---
+
+  - it: refuses use-rsid-psync turned off in replication
+    set:
+      config:
+        use-rsid-psync: "no"
+    asserts:
+      - failedTemplate:
+          errorMessage: "config.use-rsid-psync must stay yes in replication mode: without it, a former master that comes back with unreplicated writes can resume replication from its sequence number alone and silently diverge from the new master"
+
+  - it: refuses use-rsid-psync removed in replication, which turns it off
+    set:
+      config:
+        use-rsid-psync: null
+    asserts:
+      - failedTemplate:
+          errorMessage: "config.use-rsid-psync must stay yes in replication mode: without it, a former master that comes back with unreplicated writes can resume replication from its sequence number alone and silently diverge from the new master"
+
+  - it: accepts use-rsid-psync off in standalone mode, which never replicates
+    set:
+      architecture: standalone
+      config:
+        use-rsid-psync: "no"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts use-rsid-psync as a YAML boolean
+    set:
+      config:
+        use-rsid-psync: true
+    asserts:
+      - notFailedTemplate: {}
+
   - it: refuses replication without volumes, which a restart of every pod would empty
     set:
       persistence.enabled: false

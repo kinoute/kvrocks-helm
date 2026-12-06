@@ -87,11 +87,11 @@ tests:
   - it: renders a false boolean as no
     set:
       config:
-        use-rsid-psync: false
+        rocksdb.enable_blob_files: false
     asserts:
       - matchRegex:
           path: data["kvrocks.conf"]
-          pattern: (?m)^use-rsid-psync no$
+          pattern: (?m)^rocksdb.enable_blob_files no$
 
   # Helm reads an unquoted integer as a float, and one of a million or more comes out in
   # scientific notation (2.68435456e+08). Quoting it is the way to write one today.

@@ -326,6 +326,10 @@ across more Sentinels than it was measured with.
 {{- if not .Values.persistence.enabled }}
 {{- fail "replication needs persistence.enabled: without volumes, a restart of every pod at once starts over with an empty database" }}
 {{- end }}
+{{- /* Removed from config, the setting falls back to Kvrocks' default, which is no. */}}
+{{- if ne (include "kvrocks.configValue" (get (.Values.config | default dict) "use-rsid-psync")) "yes" }}
+{{- fail "config.use-rsid-psync must stay yes in replication mode: without it, a former master that comes back with unreplicated writes can resume replication from its sequence number alone and silently diverge from the new master" }}
+{{- end }}
 {{- /* A drain that stops more pods than this leaves no Sentinel majority, so no failover. */}}
 {{- $maxUnavailable := sub (int .Values.replicaCount) (int (include "kvrocks.majority" .)) }}
 {{- if and .Values.podDisruptionBudget.enabled (gt (int .Values.podDisruptionBudget.maxUnavailable) $maxUnavailable) }}
