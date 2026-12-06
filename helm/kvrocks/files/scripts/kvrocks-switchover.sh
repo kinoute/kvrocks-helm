@@ -333,12 +333,12 @@ demote_to() { # $1: new master
 }
 
 # What a Sentinel says of the master it watches: "<master> <flags>", or nothing when it does
-# not answer.
+# not answer, or leaves either out: without the flags, no one can tell a failover runs.
 sentinel_master_status() ( # $1: Sentinel host. A subshell: the timeout stays local.
   CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
   sentinel_cli "$1" sentinel master "$SENTINEL_MASTER_NAME" | tr -d '\r' | paste - - |
     awk -F '\t' '$1 == "ip" { master = $2 } $1 == "flags" { flags = $2 }
-      END { if (master != "") print master, flags }'
+      END { if (master != "" && flags != "") print master, flags }'
 )
 
 # Once no Sentinel named a new master in time: did Sentinel give the failover up? Only the
