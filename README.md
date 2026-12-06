@@ -239,6 +239,8 @@ With 10 GiB written on a real cluster (see [On a real cluster](#on-a-real-cluste
 
 Set `resources` too: with none, the pods run as BestEffort and are the first evicted under memory pressure. With a memory limit, lower the block cache in `config` as well: Kvrocks caches up to 4 GB of blocks by default (`rocksdb.block_cache_size`, in MB), on top of its write buffers, and a master killed for lack of memory hands nothing over. The chart refuses a block cache larger than half the memory limit, which leaves the other half to the write buffers and the connections. The scenarios run on a real cluster with `rocksdb.block_cache_size: 1024` under a 3 GiB limit.
 
+Set no CPU limit on the fencing sidecar (`fencing.resources`). Its probes time out after half a second, and a throttled fence misreads the cluster. In tests, a 20m limit kept it from ever confirming the master, so it would not have paused one cut off from its peers: it logs `WARNING: the fence is not armed` when that lasts. A 50m limit made it pause healthy masters, which caused failovers.
+
 ### Migrating from a standalone Kvrocks
 
 The chart starts pod 0 as master when it finds data on its volume and no other pod holds any. Moving a standalone Kvrocks therefore comes down to putting its data on that volume before the first install (scenario `install_from_existing_data`):

@@ -189,6 +189,32 @@ fence() {
   fi
 }
 
+# A master nobody confirmed is never paused. That is right for a replica being promoted,
+# which the cluster follows within seconds, but a fence whose probes never get an answer in
+# time, under a CPU limit for one, stays so for good and lets an isolated master take writes:
+# that is said once per mandate, and so is the confirmation that ends it.
+unconfirmed_since_ms=""
+unarmed_told=no
+
+tell_if_not_armed() {
+  [ "$unarmed_told" = no ] || return 0
+  if [ -z "$unconfirmed_since_ms" ]; then
+    unconfirmed_since_ms=$(now_ms)
+    return 0
+  fi
+  [ $(($(now_ms) - unconfirmed_since_ms)) -ge "$FENCE_AFTER_MS" ] || return 0
+  unarmed_told=yes
+  log "WARNING: the fence is not armed: this pod is master, but $sentinels_naming of $KVROCKS_REPLICAS Sentinels name it and $replicas_following of $((KVROCKS_REPLICAS - 1)) replicas follow it, a majority of neither, so its writes will not be paused if it is cut off. Probes that do not answer within ${PROBE_TIMEOUT_SECONDS}s, under a CPU limit on this container for one, keep it so"
+}
+
+tell_armed() {
+  if [ "$unarmed_told" = yes ]; then
+    log "the fence is armed: the cluster follows this pod as master"
+  fi
+  unconfirmed_since_ms=""
+  unarmed_told=no
+}
+
 unfence() { # $1: why
   local holder status=0
   [ "$fenced" = yes ] || return 0
@@ -211,6 +237,8 @@ while true; do
   case "$role" in
     slave)
       last_confirmed_ms=""
+      unconfirmed_since_ms=""
+      unarmed_told=no
       forget
       unfence "this pod is no longer master"
       continue
@@ -226,10 +254,12 @@ while true; do
   if is_followed; then
     last_confirmed_ms=$(now_ms)
     remember
+    tell_armed
     unfence "the cluster follows this pod as master again"
     continue
   fi
   if [ -z "$last_confirmed_ms" ]; then
+    tell_if_not_armed
     continue
   fi
   if [ $(($(now_ms) - last_confirmed_ms)) -ge "$FENCE_AFTER_MS" ]; then
