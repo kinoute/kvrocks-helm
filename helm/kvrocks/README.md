@@ -134,7 +134,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 | global.imageRegistry | string | `""` | Registry that replaces the registry of every image (e.g. a pull-through cache). |
 | haproxy.affinity | object | `{}` | Replaces the default affinity, which prefers one HAProxy pod per node. |
 | haproxy.check.fall | int | `3` | Failed role checks in a row before HAProxy cuts the connections to a Kvrocks. Higher than 1 so that one slow answer from a busy master does not drop every client. `fall` times `interval` must stay under `switchover.pauseMilliseconds`, and the chart refuses it otherwise: after a handover, the former master holds writes that long, and HAProxy must cut the connections still open to it first. Keep it well under. |
-| haproxy.check.interval | string | `"1s"` | How often HAProxy asks each Sentinel for the master and each Kvrocks for its role, written `<n>ms` or `<n>s`, so that the chart can compare it with the pause. |
+| haproxy.check.interval | string | `"1s"` | How often HAProxy asks each Sentinel for the master and each Kvrocks for its role, written `<n>ms` or `<n>s` with up to six digits, so that the chart can compare it with the pause. |
 | haproxy.dnsOutageTolerance | string | `"1h"` | How long HAProxy keeps the last known address of a pod when cluster DNS stops answering. |
 | haproxy.healthPort | int | `8888` | Port of the health endpoints (`/livez`, `/readyz`) and of `/metrics`. |
 | haproxy.image | object | `{"digest":"","pullPolicy":"IfNotPresent","registry":"docker.io","repository":"haproxy","tag":"3.2.25-alpine"}` | Image of HAProxy. Same fields as `image`. |
