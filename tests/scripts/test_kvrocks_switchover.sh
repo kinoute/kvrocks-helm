@@ -269,6 +269,25 @@ test_the_newest_epoch_wins_over_an_older_one() {
   assert_not_called "localhost:6379 slaveof kv-2.h"
 }
 
+# Without its flags, an answer naming this pod does not tell that no failover runs.
+test_an_answer_without_flags_is_not_taken_for_an_abandoned_failover() {
+  cluster_ready
+  reply localhost:26379 "sentinel failover kvrocks" "OK"
+  reply localhost:26379 "sentinel master kvrocks" "name
+kvrocks
+ip
+kv-0.h
+config-epoch
+1"
+  switchover
+  assert_eq 1 "$STATUS" "exit status"
+  assert_not_called "localhost:6379 client unpause"
+  if grep -q 'abandoned' "$WORLD/out"; then
+    fail "took the answer for an abandoned failover; output was:
+$(cat "$WORLD/out")"
+  fi
+}
+
 # The failover request is accepted, then no Sentinel answers any more: each one asked costs
 # the handover a full probe timeout.
 silence_every_sentinel_on_failover() {
