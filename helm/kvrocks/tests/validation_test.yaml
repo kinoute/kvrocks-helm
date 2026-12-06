@@ -598,6 +598,15 @@ tests:
       - failedTemplate:
           errorMessage: "extraEnv: WRITE_HOLDS_DIR is set by the chart"
 
+  - it: refuses a fence state directory of its own, which Kvrocks would not clean up
+    set:
+      extraEnv:
+        - name: FENCE_STATE_DIR
+          value: /tmp/other
+    asserts:
+      - failedTemplate:
+          errorMessage: "extraEnv: FENCE_STATE_DIR is set by the chart"
+
   - it: accepts an extra environment variable of its own
     set:
       extraEnv:
