@@ -264,7 +264,9 @@ cleanup() {
 
 # Sentinel has accepted the failover: a new master is on its way, however long it takes.
 # Writes stay held all along, because any write accepted here from now on would be lost.
-# Sentinel gives up after its failover timeout; only then is this pod still the master.
+# Fails once the failover timeout is over with no Sentinel naming a new master. That alone
+# does not tell that Sentinel gave up (see failover_abandoned): Sentinels that do not answer
+# may be promoting a replica all the same.
 # Only a view of a later epoch than the one before the request names the master this
 # failover promotes: a Sentinel that missed earlier failovers may still name an older one.
 wait_for_new_master() { # $1: config epoch before the request. Prints the new master.
@@ -314,6 +316,25 @@ demote_to() { # $1: new master
   kv_cli localhost config rewrite >/dev/null || true
 }
 
+# What a Sentinel says of the master it watches: "<master> <flags>", or nothing when it does
+# not answer.
+sentinel_master_status() ( # $1: Sentinel host. A subshell: the timeout stays local.
+  CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
+  sentinel_cli "$1" sentinel master "$SENTINEL_MASTER_NAME" | tr -d '\r' | paste - - |
+    awk -F '\t' '$1 == "ip" { master = $2 } $1 == "flags" { flags = $2 }
+      END { if (master != "") print master, flags }'
+)
+
+# Once no Sentinel named a new master in time: did Sentinel give the failover up? Only the
+# Sentinel that took the request can say so, by naming this pod with no failover running.
+failover_abandoned() { # $1: Sentinel host
+  case "$(sentinel_master_status "$1")" in
+    "$(self_fqdn) "*failover_in_progress*) return 1 ;;
+    "$(self_fqdn) "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # After a request that got no answer: did Sentinel start the failover all the same?
 # Succeeds if it did, or if it cannot tell: a failover running unseen would lose any write
 # accepted here, so writes stay held. Fails only once the Sentinel answers that nothing
@@ -322,12 +343,7 @@ failover_started() { # $1: Sentinel host, $2: deadline
   local status
   while [ "$(now_ms)" -lt "$2" ]; do
     pause_writes || true
-    status=$(
-      CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
-      sentinel_cli "$1" sentinel master "$SENTINEL_MASTER_NAME" | tr -d '\r' | paste - - |
-        awk -F '\t' '$1 == "ip" { master = $2 } $1 == "flags" { flags = $2 }
-          END { if (master != "") print master, flags }'
-    ) || true
+    status=$(sentinel_master_status "$1") || true
     case "$status" in
       "") ;;
       "$(self_fqdn) "*failover_in_progress*) return 0 ;;
@@ -455,8 +471,15 @@ esac
 writes_held=no
 trap '' INT TERM HUP PIPE
 if ! new_master=$(wait_for_new_master "$epoch_before"); then
-  log "Sentinel abandoned the failover, this pod stays master"
-  release_writes
+  if failover_abandoned "$sentinel"; then
+    log "Sentinel abandoned the failover, this pod stays master"
+    release_writes
+    exit 1
+  fi
+  # Writes resumed here would be lost if another pod is master: left to the pause running
+  # out, and then to the fencing, which holds them while no majority follows this pod.
+  pause_writes || true
+  log "ERROR: no Sentinel shows how the failover ended after $((SENTINEL_FAILOVER_TIMEOUT_MS / 1000)) s: another pod may be master. Writes are not resumed here: the pause runs out in $SWITCHOVER_PAUSE_MS ms, and the fencing holds them for as long as no majority follows this pod"
   exit 1
 fi
 
