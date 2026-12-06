@@ -45,6 +45,8 @@ spec:
           value: ""
           {{- else if .Values.tls.clientSecret }}
           value: "--tls --cacert /tls/ca/ca.crt --cert /tls/client/tls.crt --key /tls/client/tls.key"
+          {{- else if .Values.tls.ca.secret }}
+          value: "--tls --cacert /tls/ca/ca.crt"
           {{- else }}
           value: "--tls --insecure"
           {{- end }}
@@ -89,18 +91,23 @@ spec:
           write del "$key" >/dev/null
       securityContext:
         {{- toYaml .Values.containerSecurityContext | nindent 8 }}
-      {{- if and $tls .Values.tls.clientSecret }}
+      {{- /* tls.clientSecret is refused without tls.ca.secret. */}}
+      {{- if and $tls .Values.tls.ca.secret }}
       volumeMounts:
+        {{- if .Values.tls.clientSecret }}
         - name: tls-client
           mountPath: /tls/client
           readOnly: true
+        {{- end }}
         - name: tls-ca
           mountPath: /tls/ca
           readOnly: true
   volumes:
+    {{- if .Values.tls.clientSecret }}
     - name: tls-client
       secret:
         secretName: {{ .Values.tls.clientSecret }}
+    {{- end }}
     - name: tls-ca
       secret:
         secretName: {{ .Values.tls.ca.secret }}
