@@ -277,6 +277,8 @@ spec:
             # Read only when KVROCKS_PASSWORD is not set, which it must never be here.
             - name: KVROCKS_PASSWORD_FILE
               value: {{ $metricsAuthFile }}
+            - name: KVROCKS_EXPORTER_WEB_LISTEN_ADDRESS
+              value: {{ printf ":%d" (int .Values.metrics.port) | quote }}
           ports:
             - name: metrics
               containerPort: {{ .Values.metrics.port }}
