@@ -90,6 +90,7 @@ tls:
 config: # @schema additionalProperties:true
   # Without this, a former master that comes back with unreplicated writes can resume
   # replication from its sequence number alone and silently diverge from the new master.
+  # The chart refuses to turn it off, or to remove it, in replication mode.
   use-rsid-psync: "yes" # @schema type:[string,boolean]
 
 persistence:
