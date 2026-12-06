@@ -113,7 +113,7 @@ tests:
             name: internal
             containerPort: 6666
 
-  - it: points the scripts, Sentinel and the exporter at the port in clear
+  - it: points the scripts, Sentinel, the exporter and its password file at the port in clear
     template: statefulset.yaml
     asserts:
       - contains:
@@ -128,6 +128,11 @@ tests:
             value: "6666"
       - contains:
           path: spec.template.spec.containers[?(@.name == "metrics")].env
+          content:
+            name: KVROCKS_ADDR
+            value: redis://localhost:6666
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].env
           content:
             name: KVROCKS_ADDR
             value: redis://localhost:6666

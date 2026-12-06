@@ -207,9 +207,48 @@ tests:
             name: KVROCKS_ADDR
             value: redis://localhost:6380
 
+  # The exporter also serves /scrape?target=, and would send a password it holds for every
+  # target to whichever address it is given.
+  - it: gives the exporter a password file and no password
+    template: statefulset.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "metrics")].env
+          content:
+            name: KVROCKS_PASSWORD
+          any: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "metrics")].env
+          content:
+            name: KVROCKS_PASSWORD_FILE
+            value: /metrics-auth/passwords.json
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].env
+          content:
+            name: METRICS_AUTH_FILE
+            value: /metrics-auth/passwords.json
+
+  # The file is keyed by the address: the exporter only finds the password under the exact
+  # value of KVROCKS_ADDR.
+  - it: keys the password file by the address the exporter scrapes
+    template: statefulset.yaml
+    set:
+      port: 6380
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].env
+          content:
+            name: KVROCKS_ADDR
+            value: redis://localhost:6380
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "metrics")].env
+          content:
+            name: KVROCKS_ADDR
+            value: redis://localhost:6380
+
   # --- Password ---
 
-  - it: reads KVROCKS_PASSWORD from the Secret of the chart in every container
+  - it: reads KVROCKS_PASSWORD from the Secret of the chart in every container that needs it
     template: statefulset.yaml
     asserts:
       - contains:
@@ -229,7 +268,7 @@ tests:
                 name: db-kvrocks
                 key: password
       - contains:
-          path: spec.template.spec.containers[?(@.name == "metrics")].env
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].env
           content:
             name: KVROCKS_PASSWORD
             valueFrom:
@@ -260,7 +299,7 @@ tests:
                 name: my-credentials
                 key: password
       - contains:
-          path: spec.template.spec.containers[?(@.name == "metrics")].env
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].env
           content:
             name: KVROCKS_PASSWORD
             valueFrom:
@@ -290,7 +329,7 @@ tests:
                 name: db-kvrocks
                 key: kvrocks-password
       - contains:
-          path: spec.template.spec.containers[?(@.name == "metrics")].env
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].env
           content:
             name: KVROCKS_PASSWORD
             valueFrom:
@@ -311,6 +350,11 @@ tests:
           value: ["/scripts/sentinel-start.sh"]
       - notExists:
           path: spec.template.spec.initContainers[?(@.name == "sentinel")].args
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].command
+          value: ["/scripts/metrics-auth.sh"]
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].args
       - notExists:
           path: spec.template.spec.containers[?(@.name == "metrics")].command
       - notExists:
@@ -326,6 +370,11 @@ tests:
           any: true
       - notContains:
           path: spec.template.spec.initContainers[?(@.name == "sentinel")].env
+          content:
+            value: test-password
+          any: true
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].env
           content:
             value: test-password
           any: true

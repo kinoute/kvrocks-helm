@@ -92,23 +92,30 @@ tests:
           path: spec.template.spec.containers[1].name
           value: metrics
 
-  - it: runs sentinel then the fence as sidecars, so they outlive the kvrocks preStop hook
+  # metrics-auth first: after the sidecars, it would widen the window in which Sentinel is up
+  # and the kvrocks container has not started yet.
+  - it: writes the exporter's password file, then runs sentinel and the fence as sidecars, so they outlive the kvrocks preStop hook
     template: statefulset.yaml
     asserts:
       - lengthEqual:
           path: spec.template.spec.initContainers
-          count: 2
+          count: 3
       - equal:
           path: spec.template.spec.initContainers[0].name
-          value: sentinel
-      - equal:
+          value: metrics-auth
+      - notExists:
           path: spec.template.spec.initContainers[0].restartPolicy
-          value: Always
       - equal:
           path: spec.template.spec.initContainers[1].name
-          value: fence
+          value: sentinel
       - equal:
           path: spec.template.spec.initContainers[1].restartPolicy
+          value: Always
+      - equal:
+          path: spec.template.spec.initContainers[2].name
+          value: fence
+      - equal:
+          path: spec.template.spec.initContainers[2].restartPolicy
           value: Always
 
   - it: gives the fence the topology and the Sentinel majority
@@ -149,18 +156,97 @@ tests:
     asserts:
       - lengthEqual:
           path: spec.template.spec.initContainers
-          count: 1
+          count: 2
       - equal:
           path: spec.template.spec.initContainers[0].name
+          value: metrics-auth
+      - equal:
+          path: spec.template.spec.initContainers[1].name
           value: sentinel
 
-  - it: runs no sidecar in standalone mode
+  - it: runs no sidecar in standalone mode, only the exporter's password file
     template: statefulset.yaml
     set:
       architecture: standalone
     asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: metrics-auth
+
+  - it: runs no init container in standalone mode without metrics
+    template: statefulset.yaml
+    set:
+      architecture: standalone
+      metrics.enabled: false
+    asserts:
       - notExists:
           path: spec.template.spec.initContainers
+
+  - it: writes no password file when metrics are disabled
+    template: statefulset.yaml
+    set:
+      metrics.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers
+          content:
+            name: metrics-auth
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: metrics-auth
+          any: true
+
+  # In memory, never on a disk; read-only for the exporter.
+  - it: hands the password file over in a volume of its own, read-only for the exporter
+    template: statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: metrics-auth
+            emptyDir:
+              medium: Memory
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].volumeMounts
+          content:
+            name: metrics-auth
+            mountPath: /metrics-auth
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].volumeMounts
+          content:
+            name: scripts
+            mountPath: /scripts
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "metrics")].volumeMounts
+          content:
+            name: metrics-auth
+            mountPath: /metrics-auth
+            readOnly: true
+
+  - it: writes the password file with the Kvrocks image and the exporter's resources
+    template: statefulset.yaml
+    set:
+      metrics.resources.limits.memory: 32Mi
+    chart:
+      appVersion: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].image
+          value: docker.io/apache/kvrocks:9.9.9
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].resources
+          value:
+            limits:
+              memory: 32Mi
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "metrics-auth")].securityContext.readOnlyRootFilesystem
+          value: true
 
   - it: runs no sentinel container in standalone mode
     template: statefulset.yaml
