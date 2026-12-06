@@ -33,27 +33,6 @@ isolate_from() { # the addresses of the peers
   done
 }
 
-# Records every pause Kvrocks is asked for, as "<when, in ms> <for how long, in ms>".
-record_pauses() {
-  handler localhost:6379 "client pause" <<'HANDLER'
-echo "$(date +%s%3N) $3" >>"$WORLD/pauses"
-echo OK
-HANDLER
-}
-
-pauses() {
-  cat "$WORLD/pauses" 2>/dev/null
-}
-
-# Writes go through whenever a pause runs out before the next one starts.
-assert_no_gap_between_pauses() {
-  [ "$(pauses | wc -l)" -ge 2 ] || fail "the pause was not renewed; pauses were:
-$(pauses | sed 's/^/      /')"
-  pauses | awk 'NR > 1 && $1 - started >= lasts { exit 1 } { started = $1; lasts = $2 }' ||
-    fail "a pause ran out before the next one started; pauses were (when, how long, in ms):
-$(pauses | sed 's/^/      /')"
-}
-
 test_a_confirmed_master_is_never_paused() {
   healthy_master
   start_fence
