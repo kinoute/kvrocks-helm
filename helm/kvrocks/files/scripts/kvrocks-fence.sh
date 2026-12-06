@@ -42,9 +42,10 @@ FENCE_PAUSE_MS=10000
 
 # What this sidecar knows outlives it, in $FENCE_STATE_DIR and $WRITE_HOLDS_DIR on the
 # `tmp` volume: a sidecar that restarts on an isolated master must pause it again, not take
-# it for a master nobody followed. It is only worth anything for the Kvrocks process that
-# had the clients: kvrocks-start.sh deletes it before Kvrocks starts. This sidecar starts
-# first, so it only reads it back once Kvrocks gives its role, after that cleanup.
+# it for a master nobody followed. Except for the peer addresses, it is only worth anything
+# for the Kvrocks process that had the clients: kvrocks-start.sh deletes it before Kvrocks
+# starts. This sidecar starts first, so it only reads it back once Kvrocks gives its role,
+# after that cleanup.
 #
 # Left open: a sidecar that is down while this same Kvrocks process is demoted, then
 # promoted again, reads back a confirmation from before the demotion. It then pauses the
@@ -79,19 +80,42 @@ recall() {
 }
 # "<fqdn> <address>" of each peer, as last resolved. The peers are reached by address: if
 # cluster DNS goes down, a healthy master must still see its Sentinels, or it would fence
-# itself while nothing else is wrong.
-peer_addresses=""
+# itself while nothing else is wrong. The addresses are kept in $FENCE_STATE_DIR/peers for a
+# sidecar that restarts during the outage; kvrocks-start.sh leaves them, they do not depend
+# on the Kvrocks process. An address that went to another pod since confirms nothing:
+# followers() only counts a Sentinel that names this pod and a replica that follows it by
+# name, and asks each address once.
+peer_addresses=$(cat "$FENCE_STATE_DIR/peers" 2>/dev/null)
 
 resolve() { # $1: hostname. Prints its address, or nothing.
   timeout "$PROBE_TIMEOUT_SECONDS" getent hosts "$1" 2>/dev/null | awk 'NR == 1 { print $1 }'
 }
 
+# Whether $1 and $2 hold the same lines, in any order. In the shell itself: it runs at every
+# check.
+same_lines() {
+  local line IFS='
+'
+  [ "${#1}" -eq "${#2}" ] || return 1
+  for line in $1; do
+    case "
+$2
+" in
+      *"
+$line
+"*) ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
 # Keeps the last address of a peer that no longer resolves. All are looked up at the same
 # time: during a DNS outage each lookup costs a full timeout, and one after the other they
-# would slow the checks down with every pod added.
+# would slow the checks down with every pod added. They answer in any order, and the file is
+# only written when an address changes.
 refresh_peer_addresses() {
-  local fqdn
-  peer_addresses=$(
+  local fqdn resolved
+  resolved=$(
     for fqdn in $(peer_fqdns); do
       (
         address=$(resolve "$fqdn")
@@ -103,6 +127,11 @@ refresh_peer_addresses() {
     done
     wait
   )
+  same_lines "$resolved" "$peer_addresses" && return 0
+  peer_addresses=$resolved
+  mkdir -p "$FENCE_STATE_DIR"
+  printf '%s\n' "$peer_addresses" >"$FENCE_STATE_DIR/.peers"
+  mv "$FENCE_STATE_DIR/.peers" "$FENCE_STATE_DIR/peers"
 }
 
 # One line per Sentinel that names this pod as master ("sentinel"), and per replica with a
@@ -114,7 +143,7 @@ followers() {
     CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
     [ "$(sentinel_master localhost)" = "$(self_fqdn)" ] && echo sentinel
   ) &
-  for address in $(printf '%s' "$peer_addresses" | awk '{ print $2 }'); do
+  for address in $(printf '%s' "$peer_addresses" | awk '!seen[$2]++ { print $2 }'); do
     (
       CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
       [ "$(sentinel_master "$address")" = "$(self_fqdn)" ] && echo sentinel

@@ -260,6 +260,51 @@ test_a_dns_outage_does_not_pause_a_healthy_master() {
   assert_not_called "localhost:6379 client pause"
 }
 
+# The peers are reached by the addresses resolved before the outage, even by a fence that
+# restarts during it.
+test_a_fence_restarted_during_a_dns_outage_does_not_pause_a_healthy_master() {
+  healthy_master
+  start_fence
+  sleep 2
+  stop_fence
+  touch "$WORLD/dns-down"
+  start_fence
+  sleep 5
+  stop_fence
+  assert_not_called "localhost:6379 client pause"
+}
+
+# Written at every check, the file would cost the loop a process each time.
+test_the_peer_addresses_are_only_written_when_they_change() {
+  healthy_master
+  start_fence
+  sleep 2
+  written=$(ls -i "$FENCE_STATE_DIR/peers")
+  sleep 2
+  assert_eq "$written" "$(ls -i "$FENCE_STATE_DIR/peers")" "the file of unchanged addresses"
+  dns kv-1.h 10.0.0.9
+  sleep 2
+  stop_fence
+  grep -q -x 'kv-1.h 10.0.0.9' "$FENCE_STATE_DIR/peers" || fail "the new address is not kept:
+$(cat "$FENCE_STATE_DIR/peers")"
+}
+
+# Kept addresses outlive the pods they were resolved for: one that went to another peer
+# must not count that peer twice.
+test_an_address_kept_for_two_peers_counts_once() {
+  healthy_master
+  down localhost:26379
+  down 10.0.0.1:26379
+  mkdir -p "$FENCE_STATE_DIR"
+  printf 'kv-1.h 10.0.0.2\nkv-2.h 10.0.0.2\n' >"$FENCE_STATE_DIR/peers"
+  echo "$(($(date +%s%3N) - 60000))" >"$FENCE_STATE_DIR/confirmed"
+  touch "$WORLD/dns-down"
+  start_fence
+  sleep 4
+  stop_fence
+  assert_called "localhost:6379 client pause 10000 write"
+}
+
 test_a_pause_that_could_not_be_put_back_is_reported() {
   healthy_master
   start_fence
