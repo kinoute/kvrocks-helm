@@ -141,16 +141,21 @@ Every value is listed with its default in the [chart's README](helm/kvrocks/READ
 
 ### Namespaces
 
-A Kvrocks namespace gives an application a token of its own, which it sends with `AUTH` instead of the password, and keys that no other namespace sees. Create them on the master once the release is installed, through the write endpoint with the password:
+A Kvrocks namespace gives an application a token of its own, which it sends with `AUTH` instead of the password, and keys that no other namespace sees. Create them on the master once the release is installed. Keep the password and the token out of command lines, which shell histories and process lists keep: below, `redis-cli` runs in the master pod, takes the password from its environment and the token from stdin (`-x`), and the token is typed without echo.
 
 ```bash
-redis-cli -h db-kvrocks -a "$PASSWORD" NAMESPACE ADD <namespace> <token>
+IFS= read -r -s TOKEN
+printf '%s' "$TOKEN" | kubectl exec -i <master pod> -c kvrocks -- \
+  sh -c '. /scripts/common.sh; kv_cli localhost -x NAMESPACE ADD <namespace>'
 ```
+
+`NAMESPACE SET <namespace>` replaces a token the same way.
 
 - With `repl-namespace-enabled: "yes"`, which the chart sets in `config`, Kvrocks keeps the namespaces and their tokens in the database: they follow replication and survive restarts.
 - Kvrocks cannot turn that setting off once it has been on. The master overwrites the namespaces of its replicas. It does not replicate `masterauth`, which every pod writes for itself when it starts.
 - `config` refuses `namespace.*` keys: the tokens are credentials, and `config` ends up in a ConfigMap, in clear.
 - With the setting off, Kvrocks keeps the tokens in `kvrocks.conf`, which the chart writes again at every start: a token created that way never survived a restart with this chart.
+- **Kvrocks logs the tokens.** Kvrocks 2.17.0 writes every `NAMESPACE ADD` and `NAMESPACE SET` to the log of the `kvrocks` container at the WARN level, token included ([`cmd_server.cc`](https://github.com/apache/kvrocks/blob/v2.17.0/src/commands/cmd_server.cc)), whatever the client does. Restrict who reads those logs, wherever they are collected. A token that leaked must be replaced, and its replacement lands in the same log.
 
 ### Extending the Kvrocks pods
 
