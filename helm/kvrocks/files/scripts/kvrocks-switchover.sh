@@ -268,27 +268,32 @@ cleanup() {
 # Only a view of a later epoch than the one before the request names the master this
 # failover promotes: a Sentinel that missed earlier failovers may still name an older one.
 wait_for_new_master() { # $1: config epoch before the request. Prints the new master.
-  local view master host deadline
+  local master deadline
   deadline=$(($(now_ms) + SENTINEL_FAILOVER_TIMEOUT_MS))
   while [ "$(now_ms)" -lt "$deadline" ]; do
     pause_writes || true
-    for host in localhost $(peer_fqdns); do
-      # Short timeouts: an unreachable Sentinel must not outlast the write pause.
-      view=$(
-        CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
-        sentinel_view "$host"
-      )
-      [ -n "$view" ] || continue
-      [ "$(view_epoch "$view")" -gt "$1" ] || continue
-      master=$(view_master "$view")
-      if [ "$master" != "$(self_fqdn)" ]; then
-        printf '%s\n' "$master"
-        return 0
-      fi
-    done
+    master=$(views_of_every_sentinel |
+      awk -v epoch="$1" -v self="$(self_fqdn)" '$1 + 0 > epoch + 0 && $2 != self { print $2; exit }')
+    if [ -n "$master" ]; then
+      printf '%s\n' "$master"
+      return 0
+    fi
     sleep "$POLL_SECONDS"
   done
   return 1
+}
+
+# The views of the Sentinels that answer, the most recent first. Asked all at once, with
+# short timeouts: Sentinels that are gone or stalled cost one probe, not one each, and the
+# write pause is renewed long before it runs out.
+views_of_every_sentinel() {
+  local host
+  for host in localhost $(peer_fqdns); do
+    (
+      CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
+      sentinel_view "$host"
+    ) &
+  done | sort -k1,1nr -k2,2
 }
 
 # Fails if this pod is still master after a few seconds. Writes then stay paused until the

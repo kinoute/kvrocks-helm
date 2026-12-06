@@ -218,6 +218,26 @@ test_a_sentinel_that_missed_the_failover_is_not_followed() {
   assert_not_called "localhost:6379 slaveof"
 }
 
+# The failover request is accepted, then no Sentinel answers any more: each one asked costs
+# the handover a full probe timeout.
+silence_every_sentinel_on_failover() {
+  handler localhost:26379 "sentinel failover kvrocks" <<'HANDLER'
+for sentinel in localhost kv-1.h kv-2.h; do
+  touch "$WORLD/$sentinel:26379/hang"
+done
+echo OK
+HANDLER
+}
+
+test_the_pause_is_renewed_in_time_when_every_sentinel_falls_silent() {
+  cluster_ready
+  record_pauses
+  silence_every_sentinel_on_failover
+  export SWITCHOVER_PAUSE_MS=4000 SENTINEL_FAILOVER_TIMEOUT_MS=9000
+  switchover
+  assert_no_gap_between_pauses
+}
+
 test_no_handover_without_the_config_epoch_of_sentinel() {
   cluster_ready
   # The local Sentinel names kv-0 when picked, then stops giving its config epoch.
