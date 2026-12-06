@@ -68,7 +68,7 @@ tls:
   existingSecret: ""
   ca:
     # -- Secret with the CA bundle client certificates must chain to. Required with
-    # `authClients`.
+    # `authClients`. `helm test` also checks the server certificate against it.
     secret: ""
     # -- Key of the bundle in that Secret.
     key: ca.crt

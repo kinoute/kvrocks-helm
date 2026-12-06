@@ -243,3 +243,48 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: checks the server certificate whenever the CA is known
+    template: tests/test-write.yaml
+    set:
+      tls.authClients: false
+    asserts:
+      - contains:
+          path: spec.containers[0].env
+          content:
+            name: TLS_ARGS
+            value: --tls --cacert /tls/ca/ca.crt
+      - equal:
+          path: spec.volumes[?(@.name == "tls-ca")].secret
+          value:
+            secretName: db-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+      - contains:
+          path: spec.containers[0].volumeMounts
+          content:
+            name: tls-ca
+            mountPath: /tls/ca
+            readOnly: true
+      - notContains:
+          path: spec.volumes
+          content:
+            name: tls-client
+          any: true
+
+  - it: connects unverified only without any CA
+    template: tests/test-write.yaml
+    set:
+      tls.authClients: false
+      tls.ca.secret: ""
+    asserts:
+      - contains:
+          path: spec.containers[0].env
+          content:
+            name: TLS_ARGS
+            value: --tls --insecure
+      - notExists:
+          path: spec.volumes
+      - notExists:
+          path: spec.containers[0].volumeMounts

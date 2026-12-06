@@ -229,7 +229,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 | terminationGracePeriodSeconds | int | `120` | Seconds a pod gets to stop: the master handover, then Kvrocks flushing its WAL. At least `switchover.pauseMilliseconds` plus `sentinel.failoverTimeoutMilliseconds`, plus 30 s. |
 | tls.authClients | bool | `true` | Requires clients to present a certificate signed by that CA (mTLS). |
 | tls.ca.key | string | `"ca.crt"` | Key of the bundle in that Secret. |
-| tls.ca.secret | string | `""` | Secret with the CA bundle client certificates must chain to. Required with `authClients`. |
+| tls.ca.secret | string | `""` | Secret with the CA bundle client certificates must chain to. Required with `authClients`. `helm test` also checks the server certificate against it. |
 | tls.clientSecret | string | `""` | Secret of type `kubernetes.io/tls` with a client certificate signed by the CA, used by `helm test`. Without it and with `authClients`, `helm test` has nothing to run. |
 | tls.enabled | bool | `false` | Serves clients over TLS on `port`. Replication, Sentinel, the probes and the exporter stay in clear on `tls.internalPort`, which a NetworkPolicy then closes to every pod outside the release. |
 | tls.existingSecret | string | `""` | Secret of type `kubernetes.io/tls` with the server certificate (`tls.crt`, `tls.key`). It must cover the names clients connect to, such as the write Service. |
