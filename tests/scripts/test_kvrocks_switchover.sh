@@ -382,6 +382,17 @@ test_to_promotes_the_target_and_restores_its_priority() {
   assert_called "kv-2.h:6379 config rewrite"
 }
 
+test_to_fails_when_sentinel_promotes_another_replica() {
+  steered_cluster_ready
+  promote_on_failover localhost kv-1.h 2
+  switchover --to kv-2
+  assert_eq 3 "$STATUS" "exit status"
+  assert_called "localhost:6379 slaveof kv-1.h 6379"
+  assert_called "kv-2.h:6379 config set slave-priority 100"
+  grep -q 'not kv-2.h' "$WORLD/out" || fail "no error naming the target; output was:
+$(cat "$WORLD/out")"
+}
+
 test_to_a_replica_sentinel_cannot_promote_hands_nothing_over() {
   steered_cluster_ready
   sentinel_replicas localhost "kv-1.h slave 300 100" "kv-2.h s_down,slave 300 100"
