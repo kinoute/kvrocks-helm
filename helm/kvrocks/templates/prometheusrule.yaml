@@ -4,6 +4,12 @@
 {{- /* The Prometheus Operator labels every series with the namespace and Service it was scraped from. */}}
 {{- $kvrocks := printf "namespace=%q, service=%q" .Release.Namespace (include "kvrocks.headlessServiceName" .) }}
 {{- $haproxy := printf "namespace=%q, service=%q" .Release.Namespace (printf "%s-haproxy-metrics" $name) }}
+{{- /* An aggregation, `or vector(0)` above all, drops the labels of its series: name the release with the pair its pods' alerts carry. */}}
+{{- $release := dict "namespace" .Release.Namespace "service" (include "kvrocks.headlessServiceName" .) }}
+{{- /* alertLabels wins: a key written twice would fail the install. */}}
+{{- range $key, $value := $rule.alertLabels }}
+{{- $_ := unset $release $key }}
+{{- end }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -37,6 +43,7 @@ spec:
           for: {{ $rule.forMinutes }}m
           labels:
             severity: critical
+            {{- with $release }}{{ toYaml . | nindent 12 }}{{ end }}
             {{- with $rule.alertLabels }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -62,6 +69,7 @@ spec:
           for: {{ $rule.forMinutes }}m
           labels:
             severity: warning
+            {{- with $release }}{{ toYaml . | nindent 12 }}{{ end }}
             {{- with $rule.alertLabels }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -127,6 +135,7 @@ spec:
           for: {{ $rule.forMinutes }}m
           labels:
             severity: critical
+            {{- with $release }}{{ toYaml . | nindent 12 }}{{ end }}
             {{- with $rule.alertLabels }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -140,6 +149,7 @@ spec:
           for: {{ $rule.forMinutes }}m
           labels:
             severity: warning
+            {{- with $release }}{{ toYaml . | nindent 12 }}{{ end }}
             {{- with $rule.alertLabels }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

@@ -414,7 +414,9 @@ metrics:
     enabled: false
     # -- Labels your Prometheus selects PrometheusRules by.
     labels: {} # @schema additionalProperties:true
-    # -- Labels added to every alert.
+    # -- Labels added to every alert. The alerts that count over the pods of the release
+    # carry `namespace` and `service` to tell which release they are about; a value here
+    # replaces theirs.
     alertLabels: {} # @schema additionalProperties:true
     # -- Minutes a condition must hold before its alert fires.
     forMinutes: 2
