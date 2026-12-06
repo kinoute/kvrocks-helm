@@ -75,14 +75,14 @@ The chart is published to `oci://ghcr.io/kinoute/charts/kvrocks`, signed with co
 2. Install the chart.
 
    ```bash
-   helm install db oci://ghcr.io/kinoute/charts/kvrocks --version 2.0.0 \
+   helm install db oci://ghcr.io/kinoute/charts/kvrocks --version 3.0.0 \
      --set auth.existingSecret=kvrocks-auth
    ```
 
    To check the signature first, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
    ```bash
-   cosign verify ghcr.io/kinoute/charts/kvrocks:2.0.0 \
+   cosign verify ghcr.io/kinoute/charts/kvrocks:3.0.0 \
      --certificate-identity-regexp '^https://github\.com/kinoute/kvrocks-helm/\.github/workflows/ci\.yaml@refs/tags/v' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
@@ -303,6 +303,17 @@ No scenario runs this procedure.
 A new version of the chart restarts the pods only when it changes what they run: an image, the configuration of Kvrocks or of HAProxy, or the scripts. The rolling update then restarts every Kvrocks pod, with one handover of the master. A version that changes none of these, a new alert rule for instance, restarts nothing: test `tests/chart/pod-templates.sh` checks it on every change. A change of `commonLabels` does restart every pod, Kvrocks and HAProxy: unlike `commonAnnotations`, they also go on the pods.
 
 From 1.x to 2.0.0, the chart refuses a block cache larger than half of `resources.limits.memory` (see [Sizing](#sizing)). A release with a memory limit under 8 GiB and no `rocksdb.block_cache_size` in `config` caches 4 GB of blocks, so its upgrade fails: set the cache first, to the value the error gives or less. The upgrade itself restarts no pod.
+
+From 2.0.0 to 3.0.0, the upgrade restarts every Kvrocks pod once, with one handover of the master; the HAProxy pods do not restart. Before you run it:
+
+- The chart now refuses, when it renders: `config.use-rsid-psync` set to anything but `yes`, or removed; `app.kubernetes.io/name`, `instance` or `component` in `commonLabels`, `podLabels` or `haproxy.podLabels`; a volume or a sidecar named `metrics-auth`; `FENCE_STATE_DIR` in `extraEnv`; a `haproxy.check.interval` not written `<n>ms` or `<n>s`, or of more than six digits; a `haproxy.check.fall` above 100, or times `interval` at or above `switchover.pauseMilliseconds` (`fall: 5` with the other defaults).
+- An empty password in the Secret keeps Kvrocks and Sentinel from starting, where they used to start without one: the rolling update stops at the first pod. With metrics on, a password with a control character keeps the pod from starting too.
+- `repl-namespace-enabled` is `yes` by default (see [Namespaces](#namespaces)), and Kvrocks cannot turn it off once it has been on. Tokens created before never survived a restart: create them again after the upgrade. To keep the former behaviour, set `config.repl-namespace-enabled: "no"` before you upgrade. `helm upgrade --reuse-values` keeps every default of 2.0.0, this one included: use `--reset-then-reuse-values` instead.
+- The exporter no longer has `KVROCKS_PASSWORD`: it reads the password from a file that names the Kvrocks of its pod only, so a `/scrape?target=` to any other target is no longer authenticated. It now listens on `metrics.port`, which repairs a release that had changed it.
+- `KvrocksMasterCountWrong`, `KvrocksReplicasMissing`, `KvrocksWriteEndpointDown` and `KvrocksSentinelVoteMissing` gain the labels `namespace` and `service`: review the silences and routes written on their former labels. A value for either key in `alertLabels` wins.
+- `helm test` checks the server certificate against `tls.ca.secret` whenever it is set, and accepts more replicas than the chart runs.
+- `kvrocks-switchover.sh --to` exits 3 when Sentinel promotes another pod. A second handover in a pod refuses, the `preStop` hook included. A handover that sees no end to the failover exits 1 without resuming writes. See [Moving the master before maintenance](#moving-the-master-before-maintenance).
+- A fencing sidecar that restarts on its own pauses an isolated master again, instead of letting it take writes. It logs a WARNING while it is not armed: set no CPU limit on it (see [Sizing](#sizing)).
 
 Some values cannot change once the release is installed. Kubernetes refuses any change to the volume claims of a StatefulSet, so `helm upgrade` fails on a new `persistence.size`, `persistence.storageClass` or `persistence.accessModes`. The port in clear has its own section under [TLS](#tls).
 

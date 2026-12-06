@@ -4,7 +4,7 @@ description: >-
   Apache Kvrocks with replication and automatic failover: one master and its replicas,
   Sentinel for failover, HAProxy as a write endpoint that follows the master.
 type: application
-version: 2.0.0
+version: 3.0.0
 appVersion: "2.17.0"
 kubeVersion: ">=1.34.0-0"
 home: https://github.com/kinoute/kvrocks-helm
@@ -40,9 +40,27 @@ annotations:
     - name: kvrocks-exporter
       image: docker.io/kvrocks/kvrocks-exporter:1.0.11
   artifacthub.io/changes: |
+    - kind: security
+      description: The exporter reads a password file that only names the Kvrocks of its pod, so a /scrape?target= to any other target no longer carries the password
     - kind: changed
-      description: The install or upgrade fails when the block cache, 4096 MB unless config sets rocksdb.block_cache_size, is more than half of resources.limits.memory
+      description: Kvrocks and Sentinel refuse to start on an empty password, where they used to start without one
+    - kind: changed
+      description: repl-namespace-enabled is yes by default, so namespaces follow replication; Kvrocks cannot turn it off once it has been on
+    - kind: changed
+      description: The install or upgrade fails on use-rsid-psync other than yes, selector labels in commonLabels or podLabels, metrics-auth as a volume or sidecar name, FENCE_STATE_DIR in extraEnv, and HAProxy role checks slower than the write pause
+    - kind: changed
+      description: The aggregated alerts carry the namespace and service of their release
+    - kind: fixed
+      description: The exporter listens on metrics.port
+    - kind: fixed
+      description: A fencing sidecar that restarts pauses an isolated master again, and keeps the addresses of its peers through a DNS outage
+    - kind: fixed
+      description: One handover at a time in a pod, the preStop hook included; a handover keeps writes paused while the Sentinels are silent and follows only the newest Sentinel epoch
+    - kind: fixed
+      description: kvrocks-switchover.sh --to exits 3 when Sentinel promotes another pod
+    - kind: fixed
+      description: helm test accepts extra replicas and checks the server certificate against tls.ca.secret
     - kind: added
-      description: helm test checks that every replica got the write and that the read Service serves it
+      description: The fencing sidecar logs a WARNING while it is not armed, and the README says to set no CPU limit on it
     - kind: added
-      description: Client examples, the cost of each failure and a FAQ in the chart's README
+      description: Runbooks for a lost majority, a release rename and namespaces
