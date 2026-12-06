@@ -322,8 +322,9 @@ haproxy:
   # -- Port of the health endpoints (`/livez`, `/readyz`) and of `/metrics`.
   healthPort: 8888 # @schema minimum:1;maximum:65535
   check:
-    # -- How often HAProxy asks each Sentinel for the master and each Kvrocks for its role.
-    interval: 1s
+    # -- How often HAProxy asks each Sentinel for the master and each Kvrocks for its role,
+    # written `<n>ms` or `<n>s`, so that the chart can compare it with the pause.
+    interval: 1s # @schema pattern:^[1-9][0-9]*(ms|s)$
     # -- Failed role checks in a row before HAProxy cuts the connections to a Kvrocks.
     # Higher than 1 so that one slow answer from a busy master does not drop every client.
     # Keep `fall` times `interval` well under `switchover.pauseMilliseconds`: after a
