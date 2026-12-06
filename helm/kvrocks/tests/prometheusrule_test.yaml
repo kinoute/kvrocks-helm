@@ -186,6 +186,49 @@ tests:
           path: spec.groups[0].rules[?(@.alert == "KvrocksWriteEndpointDown")].expr
           pattern: 'namespace="storage", service="db-kvrocks-haproxy-metrics"'
 
+  - it: names the release in the alerts that aggregate over its pods
+    set:
+      metrics.prometheusRule.enabled: true
+    asserts:
+      - isSubset:
+          path: spec.groups[0].rules[?(@.alert == "KvrocksMasterCountWrong")].labels
+          content:
+            namespace: data
+            service: db-kvrocks-headless
+      - isSubset:
+          path: spec.groups[0].rules[?(@.alert == "KvrocksReplicasMissing")].labels
+          content:
+            namespace: data
+            service: db-kvrocks-headless
+      - isSubset:
+          path: spec.groups[0].rules[?(@.alert == "KvrocksWriteEndpointDown")].labels
+          content:
+            namespace: data
+            service: db-kvrocks-headless
+      - isSubset:
+          path: spec.groups[0].rules[?(@.alert == "KvrocksSentinelVoteMissing")].labels
+          content:
+            namespace: data
+            service: db-kvrocks-headless
+
+  - it: lets metrics.prometheusRule.alertLabels set the namespace or service of those alerts
+    set:
+      metrics.prometheusRule.enabled: true
+      metrics.prometheusRule.alertLabels:
+        namespace: databases
+    asserts:
+      - equal:
+          path: spec.groups[0].rules[?(@.alert == "KvrocksMasterCountWrong")].labels
+          value:
+            severity: critical
+            namespace: databases
+            service: db-kvrocks-headless
+      - equal:
+          path: spec.groups[0].rules[?(@.alert == "KvrocksInstanceDown")].labels
+          value:
+            severity: warning
+            namespace: databases
+
   # --- Thresholds ---
 
   - it: fires KvrocksReplicasMissing below replicaCount - 1 healthy replicas

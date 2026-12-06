@@ -166,7 +166,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 | metrics.enabled | bool | `true` | Runs kvrocks_exporter next to each Kvrocks, and exposes HAProxy's own metrics. |
 | metrics.image | object | `{"digest":"","pullPolicy":"IfNotPresent","registry":"docker.io","repository":"kvrocks/kvrocks-exporter","tag":"1.0.11"}` | Image of kvrocks_exporter. Same fields as `image`. |
 | metrics.port | int | `9121` | Port of kvrocks_exporter. |
-| metrics.prometheusRule.alertLabels | object | `{}` | Labels added to every alert. |
+| metrics.prometheusRule.alertLabels | object | `{}` | Labels added to every alert. The alerts that count over the pods of the release carry `namespace` and `service` to tell which release they are about; a value here replaces theirs. |
 | metrics.prometheusRule.diskUsageThreshold | float | `0.8` | Disk usage ratio above which the disk alert fires. |
 | metrics.prometheusRule.enabled | bool | `false` | Installs the alerts listed in the repository's README. Requires the Prometheus Operator CRDs. |
 | metrics.prometheusRule.forMinutes | int | `2` | Minutes a condition must hold before its alert fires. |

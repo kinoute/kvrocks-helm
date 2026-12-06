@@ -1,0 +1,91 @@
+# Unit tests of the alert rules of two releases side by side, run by tests/prometheus/run.sh
+# against release "kv" in namespace "kv" and release "cache" in namespace "apps".
+# The alerts that aggregate over the pods of a release lose the labels of their series:
+# each must still say which release it is about, or one hides the other.
+rule_files:
+  - .rendered/rules.yaml
+  - .rendered/rules-cache.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: two releases without a master, a replica or a write endpoint raise one alert each
+    interval: 1m
+    input_series:
+      - series: 'kvrocks_instance_info{namespace="kv", service="kv-kvrocks-headless", pod="kv-kvrocks-1", role="slave"}'
+        values: "1x10"
+      - series: 'haproxy_backend_active_servers{namespace="kv", service="kv-kvrocks-haproxy-metrics", pod="haproxy-a", proxy="sentinel_votes_0"}'
+        values: "2x10"
+      - series: 'kvrocks_instance_info{namespace="apps", service="cache-kvrocks-headless", pod="cache-kvrocks-1", role="slave"}'
+        values: "1x10"
+      - series: 'haproxy_backend_active_servers{namespace="apps", service="cache-kvrocks-haproxy-metrics", pod="haproxy-a", proxy="sentinel_votes_0"}'
+        values: "2x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KvrocksMasterCountWrong
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: kv
+              service: kv-kvrocks-headless
+            exp_annotations:
+              summary: kv-kvrocks has 0 masters instead of 1
+              description: 'With none, writes are refused. With two, a former master has not stepped down yet, and HAProxy only routes to the one a majority of Sentinels names. `SENTINEL MASTER kvrocks` on each pod''s Sentinel tells which pod they name.'
+          - exp_labels:
+              severity: critical
+              namespace: apps
+              service: cache-kvrocks-headless
+            exp_annotations:
+              summary: cache-kvrocks has 0 masters instead of 1
+              description: 'With none, writes are refused. With two, a former master has not stepped down yet, and HAProxy only routes to the one a majority of Sentinels names. `SENTINEL MASTER kvrocks` on each pod''s Sentinel tells which pod they name.'
+      - eval_time: 10m
+        alertname: KvrocksReplicasMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: kv
+              service: kv-kvrocks-headless
+            exp_annotations:
+              summary: kv-kvrocks has 0 healthy replicas instead of 2
+              description: 'Fewer replicas follow the master than the release runs. If the master fails now, Sentinel has fewer pods, or none, to promote.'
+          - exp_labels:
+              severity: warning
+              namespace: apps
+              service: cache-kvrocks-headless
+            exp_annotations:
+              summary: cache-kvrocks has 0 healthy replicas instead of 2
+              description: 'Fewer replicas follow the master than the release runs. If the master fails now, Sentinel has fewer pods, or none, to promote.'
+      - eval_time: 10m
+        alertname: KvrocksWriteEndpointDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: kv
+              service: kv-kvrocks-headless
+            exp_annotations:
+              summary: No HAProxy of kv-kvrocks can reach a master, writes are refused
+              description: 'No pod is named master by a majority of Sentinels that reach it, or none reports itself as master. Every pod down, the Sentinels without a majority, and a fenced master all look like this. `SENTINEL MASTER kvrocks` on each pod''s Sentinel, then the handover log on the volume of the master.'
+          - exp_labels:
+              severity: critical
+              namespace: apps
+              service: cache-kvrocks-headless
+            exp_annotations:
+              summary: No HAProxy of cache-kvrocks can reach a master, writes are refused
+              description: 'No pod is named master by a majority of Sentinels that reach it, or none reports itself as master. Every pod down, the Sentinels without a majority, and a fenced master all look like this. `SENTINEL MASTER kvrocks` on each pod''s Sentinel, then the handover log on the volume of the master.'
+      - eval_time: 10m
+        alertname: KvrocksSentinelVoteMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: kv
+              service: kv-kvrocks-headless
+            exp_annotations:
+              summary: Only 2 of the 3 Sentinels of kv-kvrocks name and reach the master
+              description: 'A Sentinel is down, cannot reach the master, or still knows an old address of it. Writes still go through, but losing one more pod leaves no majority to fail over. `SENTINEL MASTER kvrocks` on each pod''s Sentinel shows which one disagrees.'
+          - exp_labels:
+              severity: warning
+              namespace: apps
+              service: cache-kvrocks-headless
+            exp_annotations:
+              summary: Only 2 of the 3 Sentinels of cache-kvrocks name and reach the master
+              description: 'A Sentinel is down, cannot reach the master, or still knows an old address of it. Writes still go through, but losing one more pod leaves no majority to fail over. `SENTINEL MASTER kvrocks` on each pod''s Sentinel shows which one disagrees.'

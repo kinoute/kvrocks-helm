@@ -62,6 +62,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              namespace: kv
+              service: kv-kvrocks-headless
             exp_annotations:
               summary: kv-kvrocks has 0 masters instead of 1
               description: 'With none, writes are refused. With two, a former master has not stepped down yet, and HAProxy only routes to the one a majority of Sentinels names. `SENTINEL MASTER kvrocks` on each pod''s Sentinel tells which pod they name.'
@@ -79,6 +81,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              namespace: kv
+              service: kv-kvrocks-headless
             exp_annotations:
               summary: kv-kvrocks has 2 masters instead of 1
               description: 'With none, writes are refused. With two, a former master has not stepped down yet, and HAProxy only routes to the one a majority of Sentinels names. `SENTINEL MASTER kvrocks` on each pod''s Sentinel tells which pod they name.'
@@ -120,6 +124,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              namespace: kv
+              service: kv-kvrocks-headless
             exp_annotations:
               summary: kv-kvrocks has 1 healthy replicas instead of 2
               description: 'Fewer replicas follow the master than the release runs. If the master fails now, Sentinel has fewer pods, or none, to promote.'
@@ -170,6 +176,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              namespace: kv
+              service: kv-kvrocks-headless
             exp_annotations:
               summary: No HAProxy of kv-kvrocks can reach a master, writes are refused
               description: 'No pod is named master by a majority of Sentinels that reach it, or none reports itself as master. Every pod down, the Sentinels without a majority, and a fenced master all look like this. `SENTINEL MASTER kvrocks` on each pod''s Sentinel, then the handover log on the volume of the master.'
@@ -187,6 +195,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              namespace: kv
+              service: kv-kvrocks-headless
             exp_annotations:
               summary: No HAProxy of kv-kvrocks can reach a master, writes are refused
               description: 'No pod is named master by a majority of Sentinels that reach it, or none reports itself as master. Every pod down, the Sentinels without a majority, and a fenced master all look like this. `SENTINEL MASTER kvrocks` on each pod''s Sentinel, then the handover log on the volume of the master.'
@@ -204,6 +214,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              namespace: kv
+              service: kv-kvrocks-headless
             exp_annotations:
               summary: No HAProxy of kv-kvrocks can reach a master, writes are refused
               description: 'No pod is named master by a majority of Sentinels that reach it, or none reports itself as master. Every pod down, the Sentinels without a majority, and a fenced master all look like this. `SENTINEL MASTER kvrocks` on each pod''s Sentinel, then the handover log on the volume of the master.'
@@ -264,6 +276,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              namespace: kv
+              service: kv-kvrocks-headless
             exp_annotations:
               summary: Only 2 of the 3 Sentinels of kv-kvrocks name and reach the master
               description: 'A Sentinel is down, cannot reach the master, or still knows an old address of it. Writes still go through, but losing one more pod leaves no majority to fail over. `SENTINEL MASTER kvrocks` on each pod''s Sentinel shows which one disagrees.'
