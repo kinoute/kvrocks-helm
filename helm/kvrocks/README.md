@@ -91,7 +91,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 - Kubernetes `>=1.34.0-0`, the oldest version the end-to-end scenarios run on. Sentinel and the fencing loop run as native sidecars.
 - Three schedulable nodes with the default `podAntiAffinity: hard`: each Kvrocks pod needs a node of its own.
 - Kvrocks 2.16.0 or later in `replication` mode, the first version with `CLIENT PAUSE WRITE`.
-- A password without whitespace, double quotes or backslashes: HAProxy sends it in its health checks.
+- A password without whitespace, double quotes or backslashes: HAProxy sends it in its health checks. An empty one keeps the pods from starting.
 - With a memory limit, a block cache of at most half of it. Kvrocks caches 4 GB of blocks unless `config` sets `rocksdb.block_cache_size`, and the chart refuses more than half the limit.
 
 ## FAQ
@@ -102,7 +102,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 
 **Do clients lose writes during a rolling update or a node drain?** Not an acknowledged one in the scenarios. The master pauses writes, waits until every replica Sentinel may promote holds them all, then hands its role over: clients wait about 3 s and reconnect once. One exception: Kvrocks does not pause `EXEC`, so a transaction whose `EXEC` arrives during that pause is dropped, with an empty reply. See the [caveats](https://github.com/kinoute/kvrocks-helm#caveats).
 
-**What does `helm test` check?** A write through the write endpoint, read back, held by both replicas according to the master (`WAIT`), then read through the read Service. "The write reached 1 of the 2 replicas" means a replica is down or not following the master.
+**What does `helm test` check?** A write through the write endpoint, read back, held by at least both replicas according to the master (`WAIT`), then read through the read Service. "The write reached 1 of the 2 replicas" means a replica is down or not following the master.
 
 **Why exactly 3 pods?** It is the only count the failure scenarios run with. More pods would keep the handover's write pause across more Sentinels than was measured.
 
@@ -133,7 +133,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 | global.imagePullSecrets | list | `[]` | Pull secrets added to every pod. |
 | global.imageRegistry | string | `""` | Registry that replaces the registry of every image (e.g. a pull-through cache). |
 | haproxy.affinity | object | `{}` | Replaces the default affinity, which prefers one HAProxy pod per node. |
-| haproxy.check.fall | int | `3` | Failed role checks in a row before HAProxy cuts the connections to a Kvrocks. Higher than 1 so that one slow answer from a busy master does not drop every client. Keep `fall` times `interval` well under `switchover.pauseMilliseconds`: after a handover, the former master holds writes that long, and HAProxy must cut the connections still open to it first. |
+| haproxy.check.fall | int | `3` | Failed role checks in a row before HAProxy cuts the connections to a Kvrocks. Higher than 1 so that one slow answer from a busy master does not drop every client. `fall` times `interval` must stay under `switchover.pauseMilliseconds`, and the chart refuses it otherwise: after a handover, the former master holds writes that long, and HAProxy must cut the connections still open to it first. Keep it well under. |
 | haproxy.check.interval | string | `"1s"` | How often HAProxy asks each Sentinel for the master and each Kvrocks for its role, written `<n>ms` or `<n>s`, so that the chart can compare it with the pause. |
 | haproxy.dnsOutageTolerance | string | `"1h"` | How long HAProxy keeps the last known address of a pod when cluster DNS stops answering. |
 | haproxy.healthPort | int | `8888` | Port of the health endpoints (`/livez`, `/readyz`) and of `/metrics`. |

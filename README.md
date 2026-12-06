@@ -66,7 +66,7 @@ The second is there because, after a restart, Sentinel needs a DNS answer with t
 
 The chart is published to `oci://ghcr.io/kinoute/charts/kvrocks`, signed with cosign by the workflow that pushed it. From a clone of this repository, `./helm/kvrocks` replaces that address.
 
-1. Create the password. It must not contain whitespace, double quotes or backslashes.
+1. Create the password. It must not contain whitespace, double quotes or backslashes, nor be empty: with an empty key in the Secret, Kvrocks and Sentinel refuse to start.
 
    ```bash
    kubectl create secret generic kvrocks-auth --from-literal=password='change-me'
@@ -106,7 +106,7 @@ Requirements:
 - Kubernetes 1.34 or later, the oldest version the end-to-end scenarios run on.
 - Three schedulable nodes: by default each of the three Kvrocks pods needs a node of its own (`podAntiAffinity: hard`).
 - Kvrocks 2.16.0 or later in `replication` mode, the first version with `CLIENT PAUSE WRITE`. The chart refuses an older `image.tag` it can read, and the handover script refuses to run on an older Kvrocks pinned by digest.
-- A password without whitespace, quotes or backslashes: HAProxy sends it in its health checks.
+- A password without whitespace, quotes or backslashes: HAProxy sends it in its health checks. An empty one keeps the pods from starting.
 
 ## Usage
 
@@ -131,13 +131,26 @@ Every value is listed with its default in the [chart's README](helm/kvrocks/READ
 | `persistence.size` | `10Gi` | Size of each pod's volume, see [Sizing](#sizing). A StatefulSet cannot change it afterwards |
 | `podAntiAffinity` | `hard` | `soft` lets two Kvrocks pods share a node, for clusters with fewer nodes than pods |
 | `nodeSelector`, `nodeAffinity` | | Keep the Kvrocks pods on some nodes, on top of the anti-affinity. `affinity` replaces the anti-affinity instead |
-| `config` | `use-rsid-psync: "yes"` | Extra `kvrocks.conf` settings |
+| `config` | `use-rsid-psync: "yes"`, `repl-namespace-enabled: "yes"` | Extra `kvrocks.conf` settings |
 | `sentinel.downAfterMilliseconds` | `10000` | How long a master must be unreachable before Sentinel fails over |
 | `fencing.enabled` | `true` | Pauses the writes of a master that neither a majority of Sentinels nor its replicas follow any more |
 | `metrics.serviceMonitor.enabled` | `false` | Scrapes the exporters and HAProxy with the Prometheus Operator |
 | `metrics.prometheusRule.enabled` | `false` | Installs the alerts |
 | `networkPolicy.enabled` | `false` | Restricts who can reach the pods |
 | `tls.enabled` | `false` | Clients connect over TLS, with a client certificate by default, see [TLS](#tls) |
+
+### Namespaces
+
+A Kvrocks namespace gives an application a token of its own, which it sends with `AUTH` instead of the password, and keys that no other namespace sees. Create them on the master once the release is installed, through the write endpoint with the password:
+
+```bash
+redis-cli -h db-kvrocks -a "$PASSWORD" NAMESPACE ADD <namespace> <token>
+```
+
+- With `repl-namespace-enabled: "yes"`, which the chart sets in `config`, Kvrocks keeps the namespaces and their tokens in the database: they follow replication and survive restarts.
+- Kvrocks cannot turn that setting off once it has been on. The master overwrites the namespaces of its replicas. It does not replicate `masterauth`, which every pod writes for itself when it starts.
+- `config` refuses `namespace.*` keys: the tokens are credentials, and `config` ends up in a ConfigMap, in clear.
+- With the setting off, Kvrocks keeps the tokens in `kvrocks.conf`, which the chart writes again at every start: a token created that way never survived a restart with this chart.
 
 ### Extending the Kvrocks pods
 
@@ -171,7 +184,7 @@ tls:
   ```
 - **Sentinel is not available to clients.** It speaks in clear, so the same NetworkPolicy keeps it inside the release. Clients go through the write endpoint.
 - **Renewing a certificate restarts the pods.** Kvrocks does not notice that its files changed. With `tls.reloader: true`, the StatefulSet carries the annotation of [Reloader](https://github.com/stakater/Reloader), which rolls the pods when either Secret changes. A rolling update hands the master over without losing a write. Without Reloader, run `kubectl rollout restart statefulset/db-kvrocks` after the renewal.
-- **`helm test` needs a client certificate** under `tls.authClients`: a `kubernetes.io/tls` Secret named in `tls.clientSecret`. Without it, the test is not installed.
+- **`helm test` needs a client certificate** under `tls.authClients`: a `kubernetes.io/tls` Secret named in `tls.clientSecret`. Without it, the test is not installed. Whenever `tls.ca.secret` is set, the test also checks the server certificate against that CA, and fails if the certificate does not chain to it; only without a CA does it connect without checking.
 
 The scenario `tls_clients` checks that a client with a certificate from the CA gets in, and that clients without a certificate, with a certificate from another CA, in clear, or on the port in clear from outside the release do not. Every other scenario runs with TLS on too, unless `E2E_TLS=0` is set. The scenario `tls_enabled_later` turns TLS on that way for a release that runs without it and holds data: the rolling update must finish, no replica may copy the database again, and every key must still be on every pod.
 
@@ -181,9 +194,13 @@ The scenario `tls_clients` checks that a client with a certificate from the CA g
 kubectl exec <master pod> -c kvrocks -- /scripts/kvrocks-switchover.sh
 ```
 
-If it prints `handed the master role over to ...`, the master has moved and no acknowledged write was lost. If it gives up, a replica was behind or Sentinel refused: writes resume on the same master and nothing changed.
+If it prints `handed the master role over to ...` and exits 0, the master has moved and no acknowledged write was lost. If it gives up, a replica was behind or Sentinel refused: writes resume on the same master and nothing changed.
 
-`--to <pod>` picks the pod that becomes master, for instance before [a Kvrocks upgrade](#upgrading-kvrocks). Run on a pod that is not the master, the script does nothing and says which pod the Sentinels name.
+One case ends otherwise: Sentinel accepted the failover, but no Sentinel shows how it ended within `sentinel.failoverTimeoutMilliseconds`, and the Sentinel that accepted it does not show it abandoned either. Another pod may be master by then, so the script exits 1 with `ERROR: no Sentinel shows how the failover ended` and does not resume writes on this pod: they resume when the pause runs out, `switchover.pauseMilliseconds` later, or stay held by the fencing while no majority follows this pod. Look at which pod the Sentinels name before anything else.
+
+`--to <pod>` picks the pod that becomes master, for instance before [a Kvrocks upgrade](#upgrading-kvrocks). If Sentinel promotes another pod all the same, the script exits 3: no write was lost, but the master is not where you asked, and running it again on the new master moves it. Run on a pod that is not the master, the script does nothing and says which pod the Sentinels name.
+
+One handover at a time runs in a pod: a second one, the `preStop` hook included, refuses and exits 1 without touching the first one's pause. So do not stop a master, or drain its node, while a handover run by hand is under way: its `preStop` hook then hands nothing over, and Sentinel fails over as after a crash once the pod is gone. No scenario runs this case.
 
 The output of the handovers run by the `preStop` hook is not in the container logs. Each pod keeps its last ones on its volume:
 
@@ -196,6 +213,10 @@ Do not use a plain `SENTINEL FAILOVER` for that. Sentinel promotes a replica whi
 ### Alerts
 
 `KvrocksInstanceDown`, `KvrocksMasterCountWrong`, `KvrocksReplicationBroken`, `KvrocksReplicasMissing`, `KvrocksBackgroundErrors`, `KvrocksDiskUsageHigh`, `KvrocksFullSyncWouldNotFit`, `KvrocksWriteEndpointDown` and `KvrocksSentinelVoteMissing`. Each one says in its `description` what to look at first. They are unit-tested with `promtool` in `tests/prometheus`.
+
+Every alert names its release with the labels `namespace` and `service`, its headless Service. The alerts about one pod take them from its series; `KvrocksMasterCountWrong`, `KvrocksReplicasMissing`, `KvrocksWriteEndpointDown` and `KvrocksSentinelVoteMissing`, which count over the pods, carry them as labels of their rule, so that two releases down at once give two alerts. A value for either key in `metrics.prometheusRule.alertLabels` replaces the one of the release.
+
+The exporter of each pod gets the password from a file that names only the Kvrocks of its pod. Its `/scrape?target=` endpoint therefore sends the password to no other target, but it still connects wherever it is told: with `networkPolicy.enabled`, restrict `networkPolicy.metricsFrom` to your Prometheus all the same.
 
 `KvrocksFullSyncWouldNotFit` fires when a volume could not hold a second copy of its database, which is what a full sync needs until it completes (see [Sizing](#sizing)). That can happen with the volume barely half full, long before `KvrocksDiskUsageHigh`, and a full sync comes when a crash failover leaves a former master with writes the new one never got: by then it is too late to grow the volume.
 
@@ -293,6 +314,8 @@ Avoid automatic rollbacks: `helm upgrade --rollback-on-failure` (`--atomic` befo
    ```bash
    kubectl exec <master pod> -c kvrocks -- /scripts/kvrocks-switchover.sh --to db-kvrocks-0
    ```
+
+   Go on only once it exits 0. It exits 3 when Sentinel promoted another pod: run it again on that pod.
 
 3. Change `image.tag`, or upgrade to a chart whose `appVersion` is the new version, and run `helm upgrade`.
 
