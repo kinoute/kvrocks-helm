@@ -126,6 +126,17 @@ test_a_start_forgets_what_the_fence_noted_of_the_former_process() {
   [ ! -e "$WRITE_HOLDS_DIR/fencing" ] || fail "the pause of the former process is kept"
 }
 
+# A handover runs in the kvrocks container, and dies with it.
+test_a_start_drops_the_lock_of_a_former_handover() {
+  clean_volume
+  with_data
+  echo 4242 >"$WORLD/handover.lock"
+  mkdir "$WORLD/handover.lock.recovery"
+  assert_eq "master" "$(start)" "role"
+  [ ! -e "$WORLD/handover.lock" ] || fail "the lock of a handover that is gone is kept"
+  [ ! -e "$WORLD/handover.lock.recovery" ] || fail "the recovery of a handover that is gone is kept"
+}
+
 test_an_empty_volume_never_becomes_master_while_a_peer_holds_data() {
   clean_volume
   saved_view kv-0.h 4

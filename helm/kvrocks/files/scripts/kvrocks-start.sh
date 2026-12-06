@@ -115,8 +115,10 @@ render_config
 
 if [ "$KVROCKS_ARCHITECTURE" = "replication" ]; then
   # A Kvrocks that starts has no client and holds no pause: what the fencing sidecar noted
-  # of the former process must not fence this one (see kvrocks-fence.sh).
-  rm -f "$FENCE_STATE_DIR/confirmed" "$WRITE_HOLDS_DIR/fencing"
+  # of the former process must not fence this one (see kvrocks-fence.sh). And a handover
+  # runs in this container: none outlives it, nor its lock.
+  rm -f "$FENCE_STATE_DIR/confirmed" "$WRITE_HOLDS_DIR/fencing" "$HANDOVER_LOCK"
+  rm -rf "$HANDOVER_LOCK.recovery"
   drop_log_history_of_a_restored_volume
   master=$(find_master)
   if [ "$master" = "$(self_fqdn)" ] && ! has_data; then
