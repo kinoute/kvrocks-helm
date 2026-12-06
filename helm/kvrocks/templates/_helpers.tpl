@@ -274,6 +274,19 @@ the handover holds.
 {{- end }}
 {{- end }}
 {{- /*
+The extra labels go next to the selector labels: set again, one of those would be written twice,
+which the install refuses with an unclear error, and any other value would take the pods out of
+their StatefulSet, Deployment and Services.
+*/}}
+{{- $selectorKeys := include "kvrocks.selectorLabels" (dict "root" . "component" "kvrocks") | fromYaml | keys | sortAlpha }}
+{{- range $value, $labels := dict "commonLabels" .Values.commonLabels "podLabels" .Values.podLabels "haproxy.podLabels" .Values.haproxy.podLabels }}
+{{- range $key := $selectorKeys }}
+{{- if hasKey ($labels | default dict) $key }}
+{{- fail (printf "%s: %s is a label the chart selects its pods by" $value $key) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /*
 Kvrocks reads a key in any case, and a value with a line break adds a line of its own: either
 would slip a reserved setting past the check below. The namespace tokens are credentials, and
 `config` is stored in a ConfigMap, in clear.

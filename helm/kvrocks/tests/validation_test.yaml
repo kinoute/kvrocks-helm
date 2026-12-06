@@ -638,6 +638,59 @@ tests:
       - failedTemplate:
           errorMessage: "sidecars: the chart already has a container named metrics-auth"
 
+  # --- Labels: the ones the chart selects its pods by are its own ---
+
+  - it: refuses the component label in podLabels
+    set:
+      podLabels:
+        app.kubernetes.io/component: cache
+    asserts:
+      - failedTemplate:
+          errorMessage: "podLabels: app.kubernetes.io/component is a label the chart selects its pods by"
+
+  - it: refuses the component label in commonLabels
+    set:
+      commonLabels:
+        app.kubernetes.io/component: cache
+    asserts:
+      - failedTemplate:
+          errorMessage: "commonLabels: app.kubernetes.io/component is a label the chart selects its pods by"
+
+  - it: refuses the component label in haproxy.podLabels
+    set:
+      haproxy.podLabels:
+        app.kubernetes.io/component: proxy
+    asserts:
+      - failedTemplate:
+          errorMessage: "haproxy.podLabels: app.kubernetes.io/component is a label the chart selects its pods by"
+
+  - it: refuses the name label in commonLabels
+    set:
+      commonLabels:
+        app.kubernetes.io/name: cache
+    asserts:
+      - failedTemplate:
+          errorMessage: "commonLabels: app.kubernetes.io/name is a label the chart selects its pods by"
+
+  - it: refuses the instance label in podLabels
+    set:
+      podLabels:
+        app.kubernetes.io/instance: cache
+    asserts:
+      - failedTemplate:
+          errorMessage: "podLabels: app.kubernetes.io/instance is a label the chart selects its pods by"
+
+  - it: accepts a label of its own in podLabels, commonLabels and haproxy.podLabels
+    set:
+      podLabels:
+        tier: data
+      commonLabels:
+        team: storage
+      haproxy.podLabels:
+        tier: proxy
+    asserts:
+      - notFailedTemplate: {}
+
   # --- Memory: the block cache gets at most half the memory limit ---
 
   - it: refuses a memory limit that the default block cache of Kvrocks would outgrow
