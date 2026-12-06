@@ -134,6 +134,7 @@ fi
 
 # Leaves nothing broken behind when a scenario fails halfway.
 cleanup() {
+  stop_log_capture
   if [ -n "$E2E_CONTEXT" ]; then
     # Everything the scenarios created lives in their namespaces, volumes included.
     if [ -z "${KEEP_CLUSTER:-}" ]; then
@@ -155,6 +156,7 @@ trap cleanup EXIT
 log "preparing the cluster"
 ensure_cluster
 load_images
+start_log_capture
 
 suite_started=$SECONDS
 for scenario in "${scenarios[@]}"; do

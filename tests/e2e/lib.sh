@@ -32,6 +32,11 @@ else
 fi
 # Part of every key: a run on a kept cluster must not find the keys of an earlier run.
 RUN_ID=$(date +%s)
+# The log of every container the run sees, one file per container instance (see
+# start_log_capture). A directory per run: a run on a kept cluster takes them from the start.
+LOGS_DIR="$REPO_ROOT/.e2e/logs/$RUN_ID"
+LOG_CAPTURE_POLL_SECONDS=2
+LOG_CAPTURE_PID=""
 
 # The scenarios run with TLS in front of Kvrocks and client certificates required, as in
 # production, unless E2E_TLS=0.
@@ -72,6 +77,7 @@ fail() {
   # logs of a pod on a dead node, would cut all the others short.
   set +e
   describe_cluster >&2
+  printf 'The log of every container of the run, the replaced ones included: %s\n' "$LOGS_DIR" >&2
   exit 1
 }
 
@@ -260,6 +266,71 @@ describe_cluster() {
       "$(kv_exec "$ordinal" kvrocks 'kv_info_field localhost master_link_status')" \
       "$(kv_exec "$ordinal" sentinel 'sentinel_master localhost')" \
       "$(sentinel_tilt "$ordinal")"
+  done
+}
+
+# Keeps the whole log of every container of the test namespaces in $LOGS_DIR, named after the
+# time it started. The dump of a failed scenario only shows the containers still there, while
+# the cause is often in one that a rolling update or a crash replaced: Kubernetes keeps the
+# previous instance of a container only, and nothing of a deleted pod.
+start_log_capture() {
+  mkdir -p "$LOGS_DIR"
+  follow_container_logs >/dev/null 2>&1 &
+  LOG_CAPTURE_PID=$!
+}
+
+stop_log_capture() {
+  [ -n "$LOG_CAPTURE_PID" ] || return 0
+  kill "$LOG_CAPTURE_PID" 2>/dev/null || true
+  wait "$LOG_CAPTURE_PID" 2>/dev/null || true
+  LOG_CAPTURE_PID=""
+}
+
+# One `kubectl logs -f` per container, which streams until the container stops, deletion of
+# its pod included. A container that ran between two polls is taken with --previous once it
+# restarted; one in a pod deleted in the meantime is missed.
+follow_container_logs() {
+  local -A followers=()
+  local namespace pod container started state file since
+  # Runs in the background: a failed poll is tried again at the next one.
+  set +e
+  # The followers go with it, or they would outlive a run on a kept cluster.
+  trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+  while true; do
+    for namespace in "$NAMESPACE" "$NAMESPACE-seed"; do
+      while read -r pod container started state; do
+        file="$LOGS_DIR/$namespace/${started//[-:]/}.$pod.$container.log"
+        if [ -n "${followers[$file]:-}" ]; then
+          # Still following, or followed to the end. A follower cut off from a container
+          # that still runs, by a partition for one, resumes where it stopped.
+          if kill -0 "${followers[$file]}" 2>/dev/null || [ "$state" != running ]; then
+            continue
+          fi
+        fi
+        mkdir -p "$LOGS_DIR/$namespace"
+        if [ "$state" = previous ]; then
+          kubectl -n "$namespace" logs --previous --timestamps "$pod" -c "$container" >"$file" 2>/dev/null &
+        else
+          since=$(tail -n 1 "$file" 2>/dev/null | cut -d ' ' -f 1)
+          # A line cut short gives no time to resume from: the log is taken again whole.
+          case "$since" in
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z) ;;
+            *) since="" ;;
+          esac
+          kubectl -n "$namespace" logs -f --timestamps ${since:+"--since-time=$since"} \
+            "$pod" -c "$container" >>"$file" 2>/dev/null &
+        fi
+        followers[$file]=$!
+      done < <(kubectl -n "$namespace" get pods -o json --request-timeout=5s 2>/dev/null | jq -r '
+        .items[] | .metadata.name as $pod |
+        (.status.initContainerStatuses // [], .status.containerStatuses // [])[] | .name as $name |
+        (.state.running.startedAt // empty | "\($pod) \($name) \(.) running"),
+        (.state.terminated.startedAt // empty | "\($pod) \($name) \(.) terminated"),
+        (.lastState.terminated.startedAt // empty | "\($pod) \($name) \(.) previous")')
+    done
+    # In the background, so that the trap runs at once.
+    sleep "$LOG_CAPTURE_POLL_SECONDS" &
+    wait $!
   done
 }
 

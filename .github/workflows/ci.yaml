@@ -99,6 +99,16 @@ jobs:
           else
             make e2e
           fi
+      # The dump of a failed scenario only shows the containers still there; the cause is
+      # often in one that a rolling update or a crash replaced. One artifact per attempt: a
+      # rerun must not take the logs of the failure it reruns.
+      - name: Keep the logs of every container
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-logs-kubernetes-${{ matrix.kubernetes }}-attempt-${{ github.run_attempt }}
+          path: .e2e/logs/
+          retention-days: 14
 
   # The load generator and the dataset, for the scenarios run on a real cluster, which cannot
   # load a local image as Kind does.
