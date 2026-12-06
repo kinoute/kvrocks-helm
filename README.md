@@ -200,7 +200,14 @@ One case ends otherwise: Sentinel accepted the failover, but no Sentinel shows h
 
 `--to <pod>` picks the pod that becomes master, for instance before [a Kvrocks upgrade](#upgrading-kvrocks). If Sentinel promotes another pod all the same, the script exits 3: no write was lost, but the master is not where you asked, and running it again on the new master moves it. Run on a pod that is not the master, the script does nothing and says which pod the Sentinels name.
 
-One handover at a time runs in a pod: a second one, the `preStop` hook included, refuses and exits 1 without touching the first one's pause. So do not stop a master, or drain its node, while a handover run by hand is under way: its `preStop` hook then hands nothing over, and Sentinel fails over as after a crash once the pod is gone. No scenario runs this case.
+One handover at a time runs in a pod: a second one, the `preStop` hook included, refuses and exits 1 without touching the first one's pause. So do not stop a master, or drain its node, while a handover run by hand is under way: its `preStop` hook then hands nothing over, and Sentinel fails over as after a crash once the pod is gone. No scenario of the suite runs this case; it was run by hand on Kind.
+
+A `--to` cut short, by the end of its pod as above or otherwise, may leave the target with the priority it gave it, 1, until that pod restarts: at the next failover, Sentinel prefers that pod, even behind the others. Check it, and give it back the priority of the chart, the Kvrocks default of 100:
+
+```bash
+kubectl exec <target pod> -c kvrocks -- sh -c '. /scripts/common.sh; kv_cli localhost config get slave-priority'
+kubectl exec <target pod> -c kvrocks -- sh -c '. /scripts/common.sh; kv_cli localhost config set slave-priority 100'
+```
 
 The output of the handovers run by the `preStop` hook is not in the container logs. Each pod keeps its last ones on its volume:
 
@@ -269,17 +276,20 @@ With two pods out of three gone, nothing fails over and writes stop. HAProxy ref
 
 If the missing pods come back with their volumes, do nothing: they rejoin, the Sentinels have a majority again, and writes resume.
 
-Otherwise, pick the copy that has authority before you rebuild anything:
+Otherwise, before you rebuild anything:
 
-1. It is the volume of the last master. Of the `sentinel/sentinel.conf` files that survive, the one with the highest config epoch names that master, the rule a pod follows when it starts. On each pod that survives:
+1. Stop every writer. Cut the clients off, scale them down for instance, so that no pod that comes back takes writes while you decide, and none reaches a release you rebuild before it is complete.
+2. Tell a loss from a partition. Pods cut off by the network, on nodes that still run, may hold the real majority: their Sentinels may have promoted one of them after you lost sight of it, and that pod holds writes the survivors never got. Restore the network rather than rebuild: they rejoin, and the Sentinels settle on the most recent view. Rebuild only from pods that are gone for good.
+3. Keep every copy you can recover: the volume of each surviving pod, and of each lost one whose disk can still be read. Delete no volume claim before they are all safe somewhere else.
+4. Pick the copy that has authority: the volume of the last master. Of the `sentinel/sentinel.conf` files you recovered, the one with the highest config epoch names the last master any of them knew of, the rule a pod follows when it starts:
 
    ```bash
    kubectl exec <pod> -c kvrocks -- grep -E '^sentinel (monitor|config-epoch) ' /var/lib/kvrocks/sentinel/sentinel.conf
    ```
 
-2. If the volume of that master is lost, the surviving replica has authority. The writes it had not received yet are lost, as after a crash.
-3. Delete no volume claim before that copy is safe somewhere else.
-4. Rebuild the release as a restore (see [Backup and restore](#backup-and-restore)), with the `db/` directory of that copy on the claim of pod 0.
+   A promotion that none of these files recorded, by Sentinels whose volumes are lost, does not show there. If the volume of the last master is lost, the surviving replica has authority, short of the writes it had not received yet, as after a crash.
+5. When the copies cannot tell which one has authority, rebuilding from one of them is a choice to lose what the others may hold, not something they prove. Make it knowingly.
+6. Rebuild the release as a restore (see [Backup and restore](#backup-and-restore)), with the `db/` directory of that copy on the claim of pod 0.
 
 No scenario runs this procedure.
 
@@ -317,7 +327,15 @@ Avoid automatic rollbacks: `helm upgrade --rollback-on-failure` (`--atomic` befo
    kubectl exec <master pod> -c kvrocks -- /scripts/kvrocks-switchover.sh --to db-kvrocks-0
    ```
 
-   Go on only once it exits 0. It exits 3 when Sentinel promoted another pod: run it again on that pod.
+   Go on only once it exits 0 and every Sentinel names pod 0: it also exits 0, without moving anything, when the pod it runs on is no longer the master. It exits 3 when Sentinel promoted another pod: run it again on that pod.
+
+   ```bash
+   for pod in db-kvrocks-0 db-kvrocks-1 db-kvrocks-2; do
+     kubectl exec "$pod" -c sentinel -- sh -c '. /scripts/common.sh; sentinel_master localhost'
+   done
+   ```
+
+   All three must print `db-kvrocks-0.db-kvrocks-headless.<namespace>.svc.cluster.local`.
 
 3. Change `image.tag`, or upgrade to a chart whose `appVersion` is the new version, and run `helm upgrade`.
 
