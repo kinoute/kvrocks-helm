@@ -254,11 +254,12 @@ bind port dir pidfile log-dir daemonize cluster-enabled requirepass masterauth s
 {{- /*
 What extends the Kvrocks pods must not replace what the chart sets: a duplicate environment
 variable or volume would silently take its place, and a mount over one of the chart's paths would
-hide its data, its scripts or the write pauses its containers share. The scripts also read two
+hide its data, its scripts or the write pauses its containers share. The scripts also read three
 settings from the environment: a write-holds directory of its own would let the fence lift a pause
-the handover holds.
+the handover holds, and a fence state directory of its own would leave what the fence knew of a
+former Kvrocks process for the next one to be fenced on.
 */}}
-{{- $chartEnv := list "WRITE_HOLDS_DIR" "PRIORITY_SEEN_TIMEOUT_SECONDS" }}
+{{- $chartEnv := list "WRITE_HOLDS_DIR" "FENCE_STATE_DIR" "PRIORITY_SEEN_TIMEOUT_SECONDS" }}
 {{- range (include "kvrocks.topologyEnv" . | fromYamlArray) }}
 {{- $chartEnv = append $chartEnv .name }}
 {{- end }}
