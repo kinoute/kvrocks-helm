@@ -2,7 +2,7 @@
 
 Each worker keeps one persistent connection, like a pooled application client, and
 records every write the server acknowledged. Once the load stops, every acknowledged
-key is read back from the write endpoint and from each Kvrocks pod.
+key is read back, with its value, from the write endpoint and from each Kvrocks pod.
 
 The last line printed is a JSON report; the end-to-end harness asserts on it.
 """
@@ -15,10 +15,10 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 import redis
 from redis.backoff import NoBackoff
@@ -28,6 +28,8 @@ SOCKET_TIMEOUT_SECONDS = 2.0
 PAUSE_AFTER_ERROR_SECONDS = 0.05
 VERIFY_BATCH_SIZE = 500
 VERIFY_RETRY_SECONDS = 2.0
+# Keys listed per pod that holds other keys than the write endpoint, to start looking from.
+DIFFERING_KEYS_SAMPLE_SIZE = 5
 TLS_DIR = "/tls"
 # Stretches without writes at least this long are listed with their time, to be matched
 # with what the scenario was doing.
@@ -175,41 +177,108 @@ def batches(keys: Sequence[str], size: int) -> Iterator[Sequence[str]]:
         yield keys[start : start + size]
 
 
-def count_missing(reader: KeyReader, keys: Sequence[str]) -> int:
-    """Counts the keys the server no longer has."""
-    missing = 0
+def expected_value(key: str) -> str:
+    """Returns the value the load wrote under a key: the sequence number that ends it."""
+    return key.rsplit(":", 1)[-1]
+
+
+@dataclass(frozen=True)
+class ReadBack:
+    """The acknowledged keys a server no longer has, and those holding another value."""
+
+    missing: frozenset[str]
+    wrong: frozenset[str]
+
+
+class ReadBackReport(TypedDict):
+    """What the write endpoint and each pod hold, as the JSON report gives it.
+
+    None stands for a server that never answered: what it holds is unknown.
+    """
+
+    lost: int | None
+    missing_by_pod: dict[str, int | None]
+    wrong_values: int | None
+    wrong_values_by_pod: dict[str, int | None]
+    # Keys a pod misses while the endpoint has them, or has while the endpoint lost them.
+    differing_keys_by_pod: dict[str, int | None]
+    differing_keys_sample: dict[str, list[str] | None]
+
+
+def read_back(reader: KeyReader, keys: Sequence[str]) -> ReadBack:
+    """Reads every key back and checks it holds the value the load wrote."""
+    missing: set[str] = set()
+    wrong: set[str] = set()
     for batch in batches(keys, VERIFY_BATCH_SIZE):
-        missing += sum(value is None for value in reader.mget(batch))
-    return missing
+        for key, value in zip(batch, reader.mget(batch), strict=True):
+            if value is None:
+                missing.add(key)
+            elif value != expected_value(key):
+                wrong.add(key)
+    return ReadBack(missing=frozenset(missing), wrong=frozenset(wrong))
 
 
-def count_missing_when_reachable(
-    reader: KeyReader, keys: Sequence[str], timeout_seconds: float, expected_missing: int | None
-) -> int | None:
-    """Counts missing keys, retrying while the server is unreachable or catching up.
+def read_back_when_reachable(
+    reader: KeyReader,
+    keys: Sequence[str],
+    timeout_seconds: float,
+    endpoint_missing: frozenset[str] | None,
+) -> ReadBack | None:
+    """Reads the keys back, retrying while the server is unreachable or catching up.
 
     Args:
         reader: Client of the server to check.
         keys: Keys that were acknowledged.
         timeout_seconds: How long to keep retrying.
-        expected_missing: For a replica, how many keys the master itself lost: the
-            replica is still catching up while it misses more than that. None for
-            the master, whose first answer is final.
+        endpoint_missing: For a pod, the keys the write endpoint itself no longer has:
+            the pod is still catching up while it misses a key the endpoint has. None
+            for the write endpoint, whose first answer is final.
 
     Returns:
-        The number of missing keys, or None if the server never answered.
+        What the server holds, or None if it never answered.
     """
     deadline = time.monotonic() + timeout_seconds
-    missing: int | None = None
+    read: ReadBack | None = None
     while True:
         try:
-            missing = count_missing(reader, keys)
+            read = read_back(reader, keys)
         except redis.RedisError:
-            missing = None
-        catching_up = expected_missing is not None and (missing or 0) > expected_missing
-        if (missing is not None and not catching_up) or time.monotonic() >= deadline:
-            return missing
+            read = None
+        catching_up = (
+            endpoint_missing is not None
+            and read is not None
+            and not read.missing <= endpoint_missing
+        )
+        if (read is not None and not catching_up) or time.monotonic() >= deadline:
+            return read
         time.sleep(VERIFY_RETRY_SECONDS)
+
+
+def read_back_report(
+    endpoint: ReadBack | None, by_pod: Mapping[str, ReadBack | None]
+) -> ReadBackReport:
+    """Compares what each pod holds with what the write endpoint holds, key by key."""
+    differing = {
+        host: None if read is None or endpoint is None else read.missing ^ endpoint.missing
+        for host, read in by_pod.items()
+    }
+    return {
+        "lost": None if endpoint is None else len(endpoint.missing),
+        "missing_by_pod": {
+            host: None if read is None else len(read.missing) for host, read in by_pod.items()
+        },
+        "wrong_values": None if endpoint is None else len(endpoint.wrong),
+        "wrong_values_by_pod": {
+            host: None if read is None else len(read.wrong) for host, read in by_pod.items()
+        },
+        "differing_keys_by_pod": {
+            host: None if keys is None else len(keys) for host, keys in differing.items()
+        },
+        "differing_keys_sample": {
+            host: None if keys is None else sorted(keys)[:DIFFERING_KEYS_SAMPLE_SIZE]
+            for host, keys in differing.items()
+        },
+    }
 
 
 def parse_args() -> argparse.Namespace:
@@ -265,18 +334,20 @@ def main() -> None:
         for kind, count in log.errors.items():
             errors[kind] = errors.get(kind, 0) + count
 
-    lost = count_missing_when_reachable(
+    endpoint = read_back_when_reachable(
         connect(args.host, args.port, password),
         acked_keys,
         args.verify_timeout_seconds,
-        expected_missing=None,
+        endpoint_missing=None,
     )
-    missing_by_pod = {
-        host: count_missing_when_reachable(
+    # An endpoint that never answered: a pod is waited for until it has every key.
+    endpoint_missing = frozenset() if endpoint is None else endpoint.missing
+    by_pod = {
+        host: read_back_when_reachable(
             connect(host, args.port, password, check_hostname=False),
             acked_keys,
             args.verify_timeout_seconds,
-            expected_missing=lost or 0,
+            endpoint_missing=endpoint_missing,
         )
         for host in args.pod_host
     }
@@ -301,8 +372,7 @@ def main() -> None:
     ]
     report = {
         "acked": len(acked_keys),
-        "lost": lost,
-        "missing_by_pod": missing_by_pod,
+        **read_back_report(endpoint, by_pod),
         "errors": errors,
         "duration_seconds": round(ended - started, 2),
         "longest_write_gap_seconds": round(longest_write_gap(ack_times, started, ended), 2),
