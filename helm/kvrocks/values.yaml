@@ -301,7 +301,10 @@ fencing:
   # healthy master also stops taking writes when it is left without a majority of the pods,
   # two down out of three for instance, as HAProxy already does.
   enabled: true
-  # -- Resources of the fencing sidecar.
+  # -- Resources of the fencing sidecar. Set no CPU limit: its probes time out after half a
+  # second, and a throttled fence misreads the cluster. In tests, 20m kept it from ever
+  # confirming the master, so it would not have paused one cut off from its peers (it logs
+  # `the fence is not armed`); 50m paused healthy masters and caused failovers.
   resources: {} # @schema additionalProperties:true
 
 # HAProxy, the write endpoint in `replication` mode.

@@ -110,6 +110,40 @@ test_a_master_never_confirmed_is_not_paused() {
   assert_not_called "localhost:6379 client pause"
 }
 
+# A fence whose probes never get an answer in time, under a CPU limit for one, never pauses
+# anything: it says so, once, and says when it can pause again.
+test_a_master_never_confirmed_is_reported_once() {
+  healthy_master
+  down 10.0.0.1:26379
+  down 10.0.0.2:26379
+  start_fence
+  sleep 1
+  if grep -q 'not armed' "$WORLD/fence.log"; then
+    fail "warned before the fence waited for a majority; log was:
+$(cat "$WORLD/fence.log")"
+  fi
+  sleep 4
+  assert_eq 1 "$(grep -c 'WARNING: the fence is not armed' "$WORLD/fence.log")" "warnings"
+  server 10.0.0.1:26379
+  server 10.0.0.2:26379
+  sleep 2
+  stop_fence
+  grep -q 'the fence is armed' "$WORLD/fence.log" || fail "no word of the confirmation; log was:
+$(cat "$WORLD/fence.log")"
+  assert_not_called "localhost:6379 client pause"
+}
+
+test_a_master_confirmed_at_once_is_not_reported() {
+  healthy_master
+  start_fence
+  sleep 4
+  stop_fence
+  if grep -q 'armed' "$WORLD/fence.log"; then
+    fail "a confirmed master was reported; log was:
+$(cat "$WORLD/fence.log")"
+  fi
+}
+
 test_a_fenced_master_that_stops_answering_stays_fenced() {
   healthy_master
   start_fence
