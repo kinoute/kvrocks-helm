@@ -301,6 +301,13 @@ client_mounts() {
 EOF
 }
 
+# The pods the load verifies, one per line; its report counts each of them.
+load_pod_hosts() {
+  for ordinal in $(ordinals); do
+    pod_fqdn "$ordinal"
+  done
+}
+
 start_load() { # $1: name of the load, also its key prefix
   # A finished load of an earlier run keeps its name.
   k delete pod "load-$1" --ignore-not-found >/dev/null
@@ -322,9 +329,7 @@ $(client_pod_spec)
         - --host=$FULLNAME
         - --key-prefix=$1-$RUN_ID
         - --settle-seconds=$LOAD_SETTLE_SECONDS
-        - --pod-host=$(pod_fqdn 0)
-        - --pod-host=$(pod_fqdn 1)
-        - --pod-host=$(pod_fqdn 2)
+$(load_pod_hosts | sed 's/^/        - --pod-host=/')
       env:
         - name: KVROCKS_PASSWORD
           value: "$(password)"
@@ -380,7 +385,7 @@ finish_load() { # $1: name of the load
 
 # Fails unless the report shows at most the allowed loss and write outage.
 assert_report() { # $1: scenario, $2: JSON report, $3: max lost writes, $4: max write gap (seconds)
-  local acked lost gap worst_pod differing wrong read_only
+  local acked lost gap worst_pod differing wrong read_only pods
   acked=$(jq -r '.acked' <<<"$2")
   lost=$(jq -r '.lost' <<<"$2")
   gap=$(jq -r '.longest_write_gap_seconds' <<<"$2")
@@ -403,6 +408,15 @@ assert_report() { # $1: scenario, $2: JSON report, $3: max lost writes, $4: max 
   [ "$acked" -gt 0 ] || fail "$1: no write was acknowledged"
   [ "$lost" != "null" ] || fail "$1: the write endpoint never answered the verification"
   [ "$lost" -le "$3" ] || fail "$1: lost $lost acknowledged writes (allowed: $3)"
+  # Every count covers the pods the load was given, and no other: an empty count passes
+  # every check below without a single pod read back.
+  pods=$(load_pod_hosts | jq -R -s -c 'split("\n") | map(select(. != "")) | sort')
+  jq -e --argjson pods "$pods" \
+    '[.missing_by_pod, .differing_keys_by_pod, .wrong_values_by_pod] |
+      all(type == "object" and keys == $pods)' <<<"$2" >/dev/null ||
+    fail "$1: the report does not count every pod of $pods:" \
+      "$(jq -c '{missing_by_pod, differing_keys_by_pod, wrong_values_by_pod} |
+        map_values(if type == "object" then keys else . end)' <<<"$2")"
   # Every pod must hold exactly what the master holds: more or fewer keys means they diverged.
   jq -e '.lost as $lost | all(.missing_by_pod[]; . == $lost)' <<<"$2" >/dev/null ||
     fail "$1: the pods diverged from the master: $(jq -c '.missing_by_pod' <<<"$2")"
