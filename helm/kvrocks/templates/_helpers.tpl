@@ -373,11 +373,12 @@ across more Sentinels than it was measured with.
 {{- /*
 After a handover the former master holds writes for the pause, and HAProxy closes the connections
 still open to it after `fall` failed role checks: past the pause, their writes reach a replica.
-The schema already enforces the format; a render that skips it must not compare garbage.
+The schema already enforces the format and bounds both, so that the product cannot overflow; a
+render that skips it must not compare garbage.
 */}}
 {{- $checkInterval := toString .Values.haproxy.check.interval }}
-{{- if not (regexMatch "^[1-9][0-9]*(ms|s)$" $checkInterval) }}
-{{- fail (printf "haproxy.check.interval %s: write a whole number of milliseconds or seconds above 0, as in 500ms or 1s" $checkInterval) }}
+{{- if not (regexMatch "^[1-9][0-9]{0,5}(ms|s)$" $checkInterval) }}
+{{- fail (printf "haproxy.check.interval %s: write a whole number of milliseconds or seconds above 0, up to six digits, as in 500ms or 1s" $checkInterval) }}
 {{- end }}
 {{- $cutMilliseconds := mul (int64 .Values.haproxy.check.fall) (include "kvrocks.milliseconds" $checkInterval | int64) }}
 {{- if ge $cutMilliseconds (int64 .Values.switchover.pauseMilliseconds) }}

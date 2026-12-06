@@ -47,6 +47,22 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
+  # fall times interval must not overflow, or the chart compares a wrapped product with the pause.
+  - it: refuses a check interval too long to compare with the pause
+    set:
+      haproxy.check.interval: 9223372036854775807s
+    asserts:
+      - failedTemplate:
+          errorPattern: interval
+
+  - it: refuses a fall count too high to compare with the pause
+    set:
+      haproxy.check.interval: 1ms
+      haproxy.check.fall: 101
+    asserts:
+      - failedTemplate:
+          errorPattern: fall
+
   - it: refuses a failover that could never re-sync a replica
     set:
       sentinel.parallelSyncs: 0
