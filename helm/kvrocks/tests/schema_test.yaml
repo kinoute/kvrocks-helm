@@ -27,6 +27,26 @@ tests:
       - failedTemplate:
           errorPattern: fall
 
+  - it: refuses a check interval in minutes, which the chart cannot compare with the pause
+    set:
+      haproxy.check.interval: 1m
+    asserts:
+      - failedTemplate:
+          errorPattern: interval
+
+  - it: refuses a check interval of 0
+    set:
+      haproxy.check.interval: 0s
+    asserts:
+      - failedTemplate:
+          errorPattern: interval
+
+  - it: accepts a check interval in milliseconds
+    set:
+      haproxy.check.interval: 500ms
+    asserts:
+      - notFailedTemplate: {}
+
   - it: refuses a failover that could never re-sync a replica
     set:
       sentinel.parallelSyncs: 0

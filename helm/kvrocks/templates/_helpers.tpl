@@ -175,6 +175,18 @@ Usage: include "kvrocks.memoryMiB" .Values.resources.limits.memory
 {{- end }}
 
 {{/*
+An HAProxy time written <n>ms or <n>s, the forms the schema allows, in milliseconds.
+Usage: include "kvrocks.milliseconds" "500ms"
+*/}}
+{{- define "kvrocks.milliseconds" -}}
+{{- if hasSuffix "ms" . }}
+{{- trimSuffix "ms" . | int64 }}
+{{- else }}
+{{- mul (trimSuffix "s" . | int64) 1000 }}
+{{- end }}
+{{- end }}
+
+{{/*
 Settings the chart writes itself; letting `config` override them would break the topology.
 And rename-command, which would hide from the chart's scripts the commands they rely on: with
 CLIENT renamed, the fencing could no longer pause the writes of an isolated master. And the
@@ -356,6 +368,19 @@ across more Sentinels than it was measured with.
 {{- end }}
 {{- if ge (int .Values.switchover.pauseMilliseconds) (int .Values.sentinel.downAfterMilliseconds) }}
 {{- fail "switchover.pauseMilliseconds must be lower than sentinel.downAfterMilliseconds, or Sentinel declares the paused master down" }}
+{{- end }}
+{{- /*
+After a handover the former master holds writes for the pause, and HAProxy closes the connections
+still open to it after `fall` failed role checks: past the pause, their writes reach a replica.
+The schema already enforces the format; a render that skips it must not compare garbage.
+*/}}
+{{- $checkInterval := toString .Values.haproxy.check.interval }}
+{{- if not (regexMatch "^[1-9][0-9]*(ms|s)$" $checkInterval) }}
+{{- fail (printf "haproxy.check.interval %s: write a whole number of milliseconds or seconds above 0, as in 500ms or 1s" $checkInterval) }}
+{{- end }}
+{{- $cutMilliseconds := mul (int64 .Values.haproxy.check.fall) (include "kvrocks.milliseconds" $checkInterval | int64) }}
+{{- if ge $cutMilliseconds (int64 .Values.switchover.pauseMilliseconds) }}
+{{- fail (printf "haproxy.check.fall times haproxy.check.interval (%d ms) must be lower than switchover.pauseMilliseconds (%d): after a handover the former master holds writes that long, and HAProxy must cut the connections still open to it first" $cutMilliseconds (int64 .Values.switchover.pauseMilliseconds)) }}
 {{- end }}
 {{- /*
 The preStop hook of a master runs the handover: the write pause, then at worst the whole

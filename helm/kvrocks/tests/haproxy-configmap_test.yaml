@@ -272,6 +272,8 @@ tests:
   - it: cuts a Kvrocks after haproxy.check.fall failed role checks
     set:
       haproxy.check.fall: 5
+      # 5 checks of 1 s must fit in the pause.
+      switchover.pauseMilliseconds: 6000
     asserts:
       - matchRegex:
           path: data["haproxy.cfg"]

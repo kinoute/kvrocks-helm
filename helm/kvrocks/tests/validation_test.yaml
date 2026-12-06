@@ -87,6 +87,36 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
+  # --- HAProxy role checks: they must cut the former master within the pause ---
+
+  - it: refuses role checks that take as long as the pause to cut a Kvrocks
+    set:
+      haproxy.check.fall: 5
+    asserts:
+      - failedTemplate:
+          errorMessage: "haproxy.check.fall times haproxy.check.interval (5000 ms) must be lower than switchover.pauseMilliseconds (5000): after a handover the former master holds writes that long, and HAProxy must cut the connections still open to it first"
+
+  - it: reads haproxy.check.interval in milliseconds
+    set:
+      haproxy.check.interval: 2500ms
+      haproxy.check.fall: 2
+    asserts:
+      - failedTemplate:
+          errorMessage: "haproxy.check.fall times haproxy.check.interval (5000 ms) must be lower than switchover.pauseMilliseconds (5000): after a handover the former master holds writes that long, and HAProxy must cut the connections still open to it first"
+
+  - it: accepts role checks that cut a Kvrocks just within the pause
+    set:
+      haproxy.check.fall: 4
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: does not check the role checks in standalone mode
+    set:
+      architecture: standalone
+      haproxy.check.fall: 5
+    asserts:
+      - notFailedTemplate: {}
+
   # --- Disruption budget: a drain must leave a Sentinel majority ---
 
   - it: refuses a budget that lets a drain take 2 pods out of 3
