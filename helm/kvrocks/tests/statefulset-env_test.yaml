@@ -207,6 +207,23 @@ tests:
             name: KVROCKS_ADDR
             value: redis://localhost:6380
 
+  # Without it, the exporter listens on 9121 whatever the port its probe and Service use.
+  - it: makes the exporter listen on metrics.port
+    template: statefulset.yaml
+    set:
+      metrics.port: 9122
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "metrics")].env
+          content:
+            name: KVROCKS_EXPORTER_WEB_LISTEN_ADDRESS
+            value: ":9122"
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "metrics")].ports
+          content:
+            name: metrics
+            containerPort: 9122
+
   # The exporter also serves /scrape?target=, and would send a password it holds for every
   # target to whichever address it is given.
   - it: gives the exporter a password file and no password
