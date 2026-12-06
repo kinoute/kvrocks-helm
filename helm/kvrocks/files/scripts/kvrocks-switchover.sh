@@ -16,6 +16,9 @@
 #
 # With --to <pod>, Sentinel promotes that replica: before a Kvrocks upgrade, the master moves
 # to the pod the rolling update restarts last. Run it on the master.
+#
+# Exit status: 0 handed over, or nothing to hand over; 1 the handover did not happen or did
+# not complete; 2 usage; 3 handed over, but Sentinel promoted another pod than --to asked.
 set -eu
 SCRIPT_NAME=kvrocks-switchover
 # shellcheck source=common.sh
@@ -409,7 +412,8 @@ fi
 # closes the session first. The client then reconnects to the new master. The pause runs out
 # on its own.
 pause_writes || true
-if [ -n "$target" ] && [ "$new_master" != "$target" ]; then
-  log "Sentinel promoted $new_master, not $target"
-fi
 log "handed the master role over to $new_master at offset $target_offset"
+if [ -n "$target" ] && [ "$new_master" != "$target" ]; then
+  log "ERROR: Sentinel promoted $new_master, not $target: no write was lost, but the master is not where --to asked. Run the script again on the new master"
+  exit 3
+fi
