@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for redis-sentinel: prints the configuration it was started with.
+cat "$1"
