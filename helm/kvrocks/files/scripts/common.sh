@@ -105,11 +105,9 @@ hold_writes() { # $1: holder (handover, fencing), $2: milliseconds
   kv_cli localhost client pause "$2" write | tr -d '\r'
 }
 
-# Lets go of the writes $1 held. They resume, unless another holder still wants them paused:
-# then fails, and prints that holder.
-release_hold() { # $1: holder
+# Prints "<holder> <until, in ms>" of a hold that has not run out yet, or fails.
+live_hold() {
   local hold until
-  rm -f "$WRITE_HOLDS_DIR/$1"
   for hold in "$WRITE_HOLDS_DIR"/*; do
     [ -f "$hold" ] || continue
     until=$(cat "$hold")
@@ -117,11 +115,34 @@ release_hold() { # $1: holder
       "" | *[!0-9]*) continue ;;
     esac
     if [ "$(now_ms)" -lt "$until" ]; then
-      basename "$hold"
-      return 1
+      printf '%s %s\n' "$(basename "$hold")" "$until"
+      return 0
     fi
   done
+  return 1
+}
+
+# Lets go of the writes $1 held. They resume, unless another holder still wants them paused:
+# then fails, and prints that holder.
+release_hold() { # $1: holder
+  local live left
+  rm -f "$WRITE_HOLDS_DIR/$1"
+  if live=$(live_hold); then
+    printf '%s\n' "${live% *}"
+    return 1
+  fi
   kv_cli localhost client unpause >/dev/null || true
+  # A holder that took its pause after the check above just lost it to CLIENT UNPAUSE: it
+  # is put back for what is left of it. Writes still go through for the few milliseconds
+  # between the two commands. Before it asks for a failover, the handover reads the offset
+  # of this Kvrocks again and gives up if it moved, so these writes cannot be lost there;
+  # once the failover is asked for, nothing covers them.
+  live=$(live_hold) || return 0
+  left=$((${live#* } - $(now_ms)))
+  [ "$left" -gt 0 ] || return 0
+  kv_cli localhost client pause "$left" write >/dev/null || true
+  printf '%s\n' "${live% *}"
+  return 1
 }
 
 # A view is what a Sentinel believes: "<config epoch> <master>". Sentinel raises the epoch
