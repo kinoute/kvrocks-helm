@@ -45,6 +45,12 @@
     "config": {
       "additionalProperties": true,
       "properties": {
+        "repl-namespace-enabled": {
+          "type": [
+            "string",
+            "boolean"
+          ]
+        },
         "use-rsid-psync": {
           "type": [
             "string",
