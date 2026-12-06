@@ -380,15 +380,20 @@ finish_load() { # $1: name of the load
 
 # Fails unless the report shows at most the allowed loss and write outage.
 assert_report() { # $1: scenario, $2: JSON report, $3: max lost writes, $4: max write gap (seconds)
-  local acked lost gap worst_pod read_only
+  local acked lost gap worst_pod differing wrong read_only
   acked=$(jq -r '.acked' <<<"$2")
   lost=$(jq -r '.lost' <<<"$2")
   gap=$(jq -r '.longest_write_gap_seconds' <<<"$2")
   # A pod that never answered counts as missing everything.
   worst_pod=$(jq -r --argjson acked "$acked" '[.missing_by_pod[] // $acked] | max' <<<"$2")
+  # The worst pod again; null when a count is unknown, from a silent server or an older load.
+  differing=$(jq -r '[.differing_keys_by_pod // null | .[]?] |
+    if any(. == null) then null else max end' <<<"$2")
+  wrong=$(jq -r '[.wrong_values, (.wrong_values_by_pod // null | .[]?)] |
+    if any(. == null) then null else max end' <<<"$2")
 
-  printf '    %s: acked=%s lost=%s worst_pod_missing=%s longest_write_gap=%ss errors=%s\n' \
-    "$1" "$acked" "$lost" "$worst_pod" "$gap" "$(jq -c '.errors' <<<"$2")"
+  printf '    %s: acked=%s lost=%s worst_pod_missing=%s differing=%s wrong=%s longest_write_gap=%ss errors=%s\n' \
+    "$1" "$acked" "$lost" "$worst_pod" "$differing" "$wrong" "$gap" "$(jq -c '.errors' <<<"$2")"
   # When the writes stopped, in UTC, to be matched with the steps the scenario printed.
   jq -r '.write_gaps // [] | .[] | "      no write from \(.at) UTC for \(.seconds)s"' <<<"$2"
   # When the writes failed, to be matched with the Sentinel and HAProxy lines of the dump.
@@ -401,6 +406,15 @@ assert_report() { # $1: scenario, $2: JSON report, $3: max lost writes, $4: max 
   # Every pod must hold exactly what the master holds: more or fewer keys means they diverged.
   jq -e '.lost as $lost | all(.missing_by_pod[]; . == $lost)' <<<"$2" >/dev/null ||
     fail "$1: the pods diverged from the master: $(jq -c '.missing_by_pod' <<<"$2")"
+  # As many keys is not enough: the same ones, holding what the clients wrote. A count that
+  # is missing or null fails too.
+  jq -e '.differing_keys_by_pod | type == "object" and all(.[]; . == 0)' <<<"$2" >/dev/null ||
+    fail "$1: a pod misses other keys than the write endpoint:" \
+      "$(jq -c '{differing_keys_by_pod, differing_keys_sample}' <<<"$2")"
+  jq -e '.wrong_values == 0 and (.wrong_values_by_pod | type == "object" and all(.[]; . == 0))' \
+    <<<"$2" >/dev/null ||
+    fail "$1: a key holds another value than the one acknowledged:" \
+      "$(jq -c '{wrong_values, wrong_values_by_pod}' <<<"$2")"
   awk -v gap="$gap" -v max="$4" 'BEGIN { exit !(gap <= max) }' ||
     fail "$1: writes were interrupted for ${gap}s (allowed: ${4}s)"
   # What may lose nothing, a handover above all, must not refuse writes as read-only either:
