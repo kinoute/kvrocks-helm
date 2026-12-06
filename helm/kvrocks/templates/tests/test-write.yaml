@@ -67,13 +67,18 @@ spec:
           # endpoint: the server certificate covers the Services, not the names of the pods.
           # A replica acknowledges at most once a second unless asked: should the first
           # write fall in that second, a second write gets an acknowledgement of its own.
+          # WAIT counts every replica attached, a backup job's included: more is enough.
+          enough() { # $1: the answer to WAIT
+            case "$1" in '' | *[!0-9]*) return 1 ;; esac
+            [ "$1" -ge "$REPLICAS" ]
+          }
           if [ "$REPLICAS" -gt 0 ]; then
             acked=$(write wait "$REPLICAS" "$WAIT_TIMEOUT_MS")
-            if [ "$acked" != "$REPLICAS" ]; then
+            if ! enough "$acked"; then
               write set "$key" ok | grep -q OK
               acked=$(write wait "$REPLICAS" "$WAIT_TIMEOUT_MS")
             fi
-            if [ "$acked" != "$REPLICAS" ]; then
+            if ! enough "$acked"; then
               echo "the write reached ${acked:-no} of the $REPLICAS replicas" >&2
               exit 1
             fi

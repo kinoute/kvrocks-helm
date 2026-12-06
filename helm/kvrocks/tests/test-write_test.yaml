@@ -82,6 +82,15 @@ tests:
           path: spec.containers[0].command[2]
           pattern: 'the write reached \$\{acked:-no\} of the \$REPLICAS replicas" >&2\n\s+exit 1'
 
+  - it: accepts more replicas than the chart runs, a backup job for instance
+    asserts:
+      - matchRegex:
+          path: spec.containers[0].command[2]
+          pattern: '\[ "\$1" -ge "\$REPLICAS" \]'
+      - notMatchRegex:
+          path: spec.containers[0].command[2]
+          pattern: '"\$acked" != "\$REPLICAS"'
+
   - it: reads the write back through the read Service
     asserts:
       - contains:
