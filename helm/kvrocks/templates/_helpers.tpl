@@ -256,7 +256,7 @@ the handover holds.
 {{- end }}
 {{- end }}
 {{- range .Values.extraVolumes }}
-{{- if has .name (list "data" "config" "scripts" "tmp" "tls-server" "tls-ca") }}
+{{- if has .name (list "data" "config" "scripts" "tmp" "metrics-auth" "tls-server" "tls-ca") }}
 {{- fail (printf "extraVolumes: the chart already has a volume named %s" .name) }}
 {{- end }}
 {{- end }}
@@ -269,7 +269,7 @@ the handover holds.
 {{- end }}
 {{- end }}
 {{- range .Values.sidecars }}
-{{- if has .name (list "kvrocks" "metrics" "sentinel" "fence") }}
+{{- if has .name (list "kvrocks" "metrics" "metrics-auth" "sentinel" "fence") }}
 {{- fail (printf "sidecars: the chart already has a container named %s" .name) }}
 {{- end }}
 {{- end }}

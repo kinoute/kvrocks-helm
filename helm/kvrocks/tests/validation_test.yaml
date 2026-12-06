@@ -585,6 +585,15 @@ tests:
       - failedTemplate:
           errorMessage: "extraVolumes: the chart already has a volume named data"
 
+  - it: refuses an extra volume named like the exporter's password file
+    set:
+      extraVolumes:
+        - name: metrics-auth
+          emptyDir: {}
+    asserts:
+      - failedTemplate:
+          errorMessage: "extraVolumes: the chart already has a volume named metrics-auth"
+
   - it: refuses a mount under the data directory
     set:
       extraVolumeMounts:
@@ -619,6 +628,15 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "sidecars: the chart already has a container named fence"
+
+  - it: refuses a sidecar named like the init container of the exporter
+    set:
+      sidecars:
+        - name: metrics-auth
+          image: busybox
+    asserts:
+      - failedTemplate:
+          errorMessage: "sidecars: the chart already has a container named metrics-auth"
 
   # --- Memory: the block cache gets at most half the memory limit ---
 

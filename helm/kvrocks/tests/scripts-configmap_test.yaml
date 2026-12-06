@@ -32,6 +32,8 @@ tests:
           path: data["sentinel-probe.sh"]
       - exists:
           path: data["kvrocks-fence.sh"]
+      - exists:
+          path: data["metrics-auth.sh"]
 
   - it: ships the scripts those entrypoints and hooks call
     asserts:
