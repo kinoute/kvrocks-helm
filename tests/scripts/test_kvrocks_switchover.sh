@@ -216,6 +216,9 @@ test_a_sentinel_that_missed_the_failover_is_not_followed() {
   switchover
   assert_eq 1 "$STATUS" "exit status"
   assert_not_called "localhost:6379 slaveof"
+  # The Sentinel that took the request still names this pod, with no failover running: it
+  # gave the failover up, and writes resume.
+  assert_called "localhost:6379 client unpause"
 }
 
 # The failover request is accepted, then no Sentinel answers any more: each one asked costs
@@ -236,6 +239,21 @@ test_the_pause_is_renewed_in_time_when_every_sentinel_falls_silent() {
   export SWITCHOVER_PAUSE_MS=4000 SENTINEL_FAILOVER_TIMEOUT_MS=9000
   switchover
   assert_no_gap_between_pauses
+}
+
+# Silent Sentinels may be promoting a replica all the same: writes resumed here would be lost.
+test_a_failover_no_sentinel_shows_the_end_of_does_not_resume_writes() {
+  cluster_ready
+  silence_every_sentinel_on_failover
+  switchover
+  assert_eq 1 "$STATUS" "exit status"
+  assert_not_called "localhost:6379 client unpause"
+  grep -q 'no Sentinel shows how the failover ended' "$WORLD/out" || fail "no word of the unknown outcome; output was:
+$(cat "$WORLD/out")"
+  if grep -q 'abandoned' "$WORLD/out"; then
+    fail "took the silence for an abandoned failover; output was:
+$(cat "$WORLD/out")"
+  fi
 }
 
 test_no_handover_without_the_config_epoch_of_sentinel() {
