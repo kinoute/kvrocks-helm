@@ -396,6 +396,20 @@ test_a_pause_of_the_fencing_that_ran_out_does_not_hold_writes() {
   assert_called "localhost:6379 client unpause"
 }
 
+test_a_pause_that_could_not_be_put_back_is_reported() {
+  cluster_ready
+  kvrocks_replica kv-2.h kv-0.h 50
+  repause_refused_while_held_by fencing
+  switchover
+  assert_eq 1 "$STATUS" "exit status"
+  grep -q 'WARNING: .*writes may go through' "$WORLD/out" || fail "no warning; output was:
+$(cat "$WORLD/out")"
+  if grep -q 'writes stay paused' "$WORLD/out"; then
+    fail "claims writes stay paused; output was:
+$(cat "$WORLD/out")"
+  fi
+}
+
 wait_until() { # $1: a condition, as shell code. Fails after 10 s.
   tries=0
   until eval "$1"; do

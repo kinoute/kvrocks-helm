@@ -125,7 +125,8 @@ live_hold() {
 }
 
 # Lets go of the writes $1 held. They resume, unless another holder still wants them paused:
-# then fails, and prints that holder.
+# then prints that holder, and fails with 1, or with 2 when Kvrocks did not pause them again
+# for it: writes then go through although that holder wants them paused.
 release_hold() { # $1: holder
   local live left
   rm -f "$WRITE_HOLDS_DIR/$1"
@@ -136,14 +137,14 @@ release_hold() { # $1: holder
   kv_cli localhost client unpause >/dev/null || true
   # A holder that took its pause after the check above just lost it to CLIENT UNPAUSE: it
   # is put back for what is left of it. Writes still go through for the few milliseconds
-  # between the two commands. Before it asks for a failover, the handover reads the offset
-  # of this Kvrocks again and gives up if it moved, so these writes cannot be lost there;
-  # once the failover is asked for, nothing covers them.
+  # between the two commands. The handover reads the offset of this Kvrocks again before it
+  # asks for a failover, and gives up if it moved: that covers the writes that came before
+  # that read, not one that comes between the read and the request, nor any after it.
   live=$(live_hold) || return 0
   left=$((${live#* } - $(now_ms)))
   [ "$left" -gt 0 ] || return 0
-  kv_cli localhost client pause "$left" write >/dev/null || true
   printf '%s\n' "${live% *}"
+  [ "$(kv_cli localhost client pause "$left" write | tr -d '\r')" = OK ] || return 2
   return 1
 }
 

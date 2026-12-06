@@ -259,3 +259,23 @@ test_a_dns_outage_does_not_pause_a_healthy_master() {
   stop_fence
   assert_not_called "localhost:6379 client pause"
 }
+
+test_a_pause_that_could_not_be_put_back_is_reported() {
+  healthy_master
+  start_fence
+  sleep 2
+  down 10.0.0.1:26379
+  down 10.0.0.2:26379
+  sleep 4
+  repause_refused_while_held_by handover
+  server 10.0.0.1:26379
+  server 10.0.0.2:26379
+  sleep 2
+  stop_fence
+  grep -q 'WARNING: .*writes may go through' "$WORLD/fence.log" || fail "no warning; log was:
+$(cat "$WORLD/fence.log")"
+  if grep -q 'writes stay paused' "$WORLD/fence.log"; then
+    fail "claims writes stay paused; log was:
+$(cat "$WORLD/fence.log")"
+  fi
+}
