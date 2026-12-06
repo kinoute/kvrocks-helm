@@ -161,7 +161,8 @@ failed=0
 for test in $(grep -o '^test_[a-z0-9_]*()' "$1" | tr -d '()'); do
   WORLD=$(mktemp -d)
   WRITE_HOLDS_DIR="$WORLD/holds"
-  export WORLD WRITE_HOLDS_DIR
+  FENCE_STATE_DIR="$WORLD/fence"
+  export WORLD WRITE_HOLDS_DIR FENCE_STATE_DIR
   if output=$( (set -e; "$test") 2>&1); then
     echo "  ok      $test"
   else

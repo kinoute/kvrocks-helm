@@ -207,6 +207,70 @@ test_a_replica_that_follows_another_master_does_not_count() {
   assert_called "localhost:6379 client pause"
 }
 
+# A fence container that dies and comes back must not forget that clients wrote to this pod.
+test_a_fence_restarted_on_an_isolated_master_pauses_it_again() {
+  healthy_master
+  start_fence
+  sleep 2
+  down 10.0.0.1:26379
+  down 10.0.0.2:26379
+  sleep 4
+  stop_fence
+  : >"$WORLD/calls"
+  start_fence
+  sleep 4
+  stop_fence
+  assert_called "localhost:6379 client pause 10000 write"
+}
+
+test_a_fence_restarted_before_its_first_pause_still_pauses() {
+  healthy_master
+  start_fence
+  sleep 2
+  down 10.0.0.1:26379
+  down 10.0.0.2:26379
+  sleep 1
+  stop_fence
+  : >"$WORLD/calls"
+  start_fence
+  sleep 4
+  stop_fence
+  assert_called "localhost:6379 client pause 10000 write"
+}
+
+# kvrocks-start.sh deletes what the fence noted before Kvrocks answers: a Kvrocks that just
+# started has no client, like a replica being promoted.
+test_a_restarted_kvrocks_is_a_master_nobody_followed_yet() {
+  healthy_master
+  down 10.0.0.1:26379
+  down 10.0.0.2:26379
+  mkdir -p "$FENCE_STATE_DIR"
+  echo "$(($(date +%s%3N) - 60000))" >"$FENCE_STATE_DIR/confirmed"
+  down localhost:6379
+  start_fence
+  sleep 2
+  rm -f "$FENCE_STATE_DIR/confirmed"
+  server localhost:6379
+  sleep 4
+  stop_fence
+  assert_not_called "localhost:6379 client pause"
+}
+
+test_a_former_mastership_does_not_count_for_a_promoted_replica() {
+  healthy_master
+  start_fence
+  sleep 2
+  kvrocks_replica localhost kv-1.h
+  sleep 2
+  kvrocks_master localhost
+  down 10.0.0.1:26379
+  down 10.0.0.2:26379
+  : >"$WORLD/calls"
+  sleep 4
+  stop_fence
+  assert_not_called "localhost:6379 client pause"
+}
+
 test_a_dns_outage_does_not_pause_a_healthy_master() {
   healthy_master
   start_fence

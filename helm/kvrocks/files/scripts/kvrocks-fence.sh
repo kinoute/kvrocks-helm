@@ -36,13 +36,47 @@ FENCE_AFTER_MS=2000
 # writes go through in between. A check takes up to 8.5 s: every lookup and every peer that
 # times out, then a Kvrocks that needs its whole CLI_TIMEOUT_SECONDS to give its role, and
 # again to take the pause. A long pause costs nothing when the cluster follows this pod
-# again, since it is then lifted at once. If this container dies, writes come back on
-# their own when it runs out.
+# again, since it is then lifted at once. If this container dies for good, writes come
+# back on their own when it runs out.
 FENCE_PAUSE_MS=10000
 
+# What this sidecar knows outlives it, in $FENCE_STATE_DIR and $WRITE_HOLDS_DIR on the
+# `tmp` volume: a sidecar that restarts on an isolated master must pause it again, not take
+# it for a master nobody followed. It is only worth anything for the Kvrocks process that
+# had the clients: kvrocks-start.sh deletes it before Kvrocks starts. This sidecar starts
+# first, so it only reads it back once Kvrocks gives its role, after that cleanup.
+#
+# Left open: a sidecar that is down while this same Kvrocks process is demoted, then
+# promoted again, reads back a confirmation from before the demotion. It then pauses the
+# new master until a majority follows it.
 fenced=no
 # When the cluster last followed this pod as master; empty if never since it became one.
 last_confirmed_ms=""
+recalled=no
+
+remember() {
+  mkdir -p "$FENCE_STATE_DIR"
+  printf '%s\n' "$last_confirmed_ms" >"$FENCE_STATE_DIR/.confirmed"
+  mv "$FENCE_STATE_DIR/.confirmed" "$FENCE_STATE_DIR/confirmed"
+}
+
+forget() {
+  rm -f "$FENCE_STATE_DIR/confirmed"
+}
+
+# Reads back what a former run of this sidecar knew. Fenced is the pause it noted down.
+recall() {
+  local confirmed
+  recalled=yes
+  confirmed=$(cat "$FENCE_STATE_DIR/confirmed" 2>/dev/null)
+  case "$confirmed" in
+    "" | *[!0-9]*) ;;
+    *) last_confirmed_ms=$confirmed ;;
+  esac
+  if [ -f "$WRITE_HOLDS_DIR/fencing" ]; then
+    fenced=yes
+  fi
+}
 # "<fqdn> <address>" of each peer, as last resolved. The peers are reached by address: if
 # cluster DNS goes down, a healthy master must still see its Sentinels, or it would fence
 # itself while nothing else is wrong.
@@ -140,9 +174,14 @@ unfence() { # $1: why
 while true; do
   sleep "$CHECK_INTERVAL_SECONDS"
   refresh_peer_addresses
-  case "$(kv_role localhost)" in
+  role=$(kv_role localhost)
+  if [ "$recalled" = no ] && [ "$role" != unknown ]; then
+    recall
+  fi
+  case "$role" in
     slave)
       last_confirmed_ms=""
+      forget
       unfence "this pod is no longer master"
       continue
       ;;
@@ -156,6 +195,7 @@ while true; do
   esac
   if is_followed; then
     last_confirmed_ms=$(now_ms)
+    remember
     unfence "the cluster follows this pod as master again"
     continue
   fi

@@ -114,6 +114,18 @@ test_an_empty_password_keeps_kvrocks_from_starting() {
   [ ! -e /var/lib/kvrocks/conf/kvrocks.conf ] || fail "no config may be written"
 }
 
+# The fence only remembers a confirmation for the Kvrocks process that had clients.
+test_a_start_forgets_what_the_fence_noted_of_the_former_process() {
+  clean_volume
+  with_data
+  mkdir -p "$FENCE_STATE_DIR" "$WRITE_HOLDS_DIR"
+  date +%s%3N >"$FENCE_STATE_DIR/confirmed"
+  echo "$(($(date +%s%3N) + 60000))" >"$WRITE_HOLDS_DIR/fencing"
+  assert_eq "master" "$(start)" "role"
+  [ ! -e "$FENCE_STATE_DIR/confirmed" ] || fail "the confirmation of the former process is kept"
+  [ ! -e "$WRITE_HOLDS_DIR/fencing" ] || fail "the pause of the former process is kept"
+}
+
 test_an_empty_volume_never_becomes_master_while_a_peer_holds_data() {
   clean_volume
   saved_view kv-0.h 4
