@@ -340,6 +340,69 @@ test_a_lost_session_after_the_failover_does_not_stop_the_handover() {
   assert_called "localhost:6379 slaveof kv-1.h 6379"
 }
 
+# Two handovers in one pod share one write pause: the second, giving up, would lift the pause
+# the first still needs while Sentinel promotes a replica.
+test_a_second_handover_refuses_and_leaves_the_pause_alone() {
+  cluster_ready
+  # The first request is accepted and its failover never completes; any later one is refused.
+  handler localhost:26379 "sentinel failover kvrocks" <<'HANDLER'
+if [ -e "$WORLD/failover-requested" ]; then
+  echo "NOGOODSLAVE No suitable replica to promote"
+else
+  touch "$WORLD/failover-requested"
+  echo OK
+fi
+HANDLER
+  SENTINEL_FAILOVER_TIMEOUT_MS=8000 /scripts/kvrocks-switchover.sh --stopping >"$WORLD/first" 2>&1 &
+  first=$!
+  wait_until 'calls | grep -q "sentinel failover"'
+  switchover
+  # Past the request, the first one ignores TERM.
+  kill -KILL "$first"
+  wait "$first" || true
+  assert_eq 1 "$STATUS" "exit status"
+  grep -q 'another handover is running' "$WORLD/out" || fail "no word of the other handover; output was:
+$(cat "$WORLD/out")"
+  assert_not_called "localhost:6379 client unpause"
+  [ "$(cat "$WRITE_HOLDS_DIR/handover")" -gt "$(date +%s%3N)" ] ||
+    fail "the first handover must still hold the writes"
+}
+
+test_a_lock_left_by_a_dead_handover_does_not_block_the_next() {
+  cluster_ready
+  sh -c 'exit 0' &
+  dead=$!
+  wait "$dead"
+  echo "$dead" >"$WORLD/handover.lock"
+  switchover
+  assert_eq 0 "$STATUS" "exit status"
+  assert_called "localhost:6379 slaveof kv-1.h 6379"
+}
+
+# PIDs come back fast in the pod's shared process namespace.
+test_a_lock_whose_pid_went_to_another_process_does_not_block_the_next() {
+  cluster_ready
+  sleep 30 &
+  other=$!
+  echo "$other" >"$WORLD/handover.lock"
+  switchover
+  kill "$other"
+  assert_eq 0 "$STATUS" "exit status"
+  assert_called "localhost:6379 slaveof kv-1.h 6379"
+}
+
+test_the_lock_is_given_back_when_a_handover_ends() {
+  cluster_ready
+  reply localhost:26379 "sentinel failover kvrocks" "NOGOODSLAVE No suitable replica to promote"
+  switchover
+  assert_eq 1 "$STATUS" "exit status of the handover that gives up"
+  [ ! -e "$WORLD/handover.lock" ] || fail "a handover that gave up kept the lock"
+  promote_on_failover localhost kv-1.h 2
+  switchover
+  assert_eq 0 "$STATUS" "exit status of the handover that completes"
+  [ ! -e "$WORLD/handover.lock" ] || fail "a handover that completed kept the lock"
+}
+
 # The failover request gets no answer within the script's timeout.
 hang_failover_request() {
   handler localhost:26379 "sentinel failover kvrocks" <<'HANDLER'

@@ -17,6 +17,11 @@
 # With --to <pod>, Sentinel promotes that replica: before a Kvrocks upgrade, the master moves
 # to the pod the rolling update restarts last. Run it on the master.
 #
+# One handover at a time in a pod: they would share one write pause, and the second, giving
+# up, would lift the pause the first still needs. A second one refuses before it touches
+# anything, the preStop hook included: a pod told to stop during a handover run by hand then
+# stops as after a failed handover, and Sentinel fails it over once it is gone.
+#
 # Exit status: 0 handed over, or nothing to hand over; 1 the handover did not happen or did
 # not complete; 2 usage; 3 handed over, but Sentinel promoted another pod than --to asked.
 set -eu
@@ -61,10 +66,50 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# What the EXIT trap undoes: writes paused before Sentinel accepted the failover, and the
-# priority given to the target.
+# What the EXIT trap undoes: writes paused before Sentinel accepted the failover, the
+# priority given to the target, and the lock.
 writes_held=no
 target_priority=""
+lock_held=no
+# Next to the write holds, on the `tmp` volume: it holds the PID of the running handover.
+HANDOVER_LOCK="${WRITE_HOLDS_DIR%/*}/handover.lock"
+
+# Whether $1 is the PID of another handover still running. The containers of the pod share
+# one process namespace, where PIDs come back fast: the command line tells a handover apart.
+handover_runs() { # $1: PID
+  case "$1" in
+    "" | *[!0-9]*) return 1 ;;
+  esac
+  [ "$1" != "$$" ] || return 1
+  { tr '\0' ' ' <"/proc/$1/cmdline"; } 2>/dev/null | grep -q -F kvrocks-switchover.sh
+}
+
+# Takes the lock, or fails and prints the PID of the handover that holds it. A hard link
+# fails when the lock exists, and the lock has its content as soon as it does.
+take_handover_lock() {
+  local holder="" taken=no
+  printf '%s\n' "$$" >"$HANDOVER_LOCK.$$"
+  if ln "$HANDOVER_LOCK.$$" "$HANDOVER_LOCK" 2>/dev/null; then
+    taken=yes
+  else
+    holder=$(cat "$HANDOVER_LOCK" 2>/dev/null) || true
+    if ! handover_runs "$holder"; then
+      # Left by a handover that was killed, or before the pod restarted. Two handovers that
+      # find it at the same moment could both take it; nothing covers that.
+      rm -f "$HANDOVER_LOCK"
+      if ln "$HANDOVER_LOCK.$$" "$HANDOVER_LOCK" 2>/dev/null; then
+        taken=yes
+      else
+        holder=$(cat "$HANDOVER_LOCK" 2>/dev/null) || true
+      fi
+    fi
+  fi
+  rm -f "$HANDOVER_LOCK.$$"
+  if [ "$taken" = no ]; then
+    printf '%s\n' "${holder:-unknown}"
+    return 1
+  fi
+}
 
 # The replicas this Sentinel could promote. It ranks them with offsets it read up to ten
 # seconds earlier, so any of them may win: every one must be up to date.
@@ -212,6 +257,9 @@ cleanup() {
   if [ -n "$target_priority" ]; then
     restore_target_priority
   fi
+  if [ "$lock_held" = yes ]; then
+    rm -f "$HANDOVER_LOCK"
+  fi
 }
 
 # Sentinel has accepted the failover: a new master is on its way, however long it takes.
@@ -318,6 +366,13 @@ if [ "$target" = "$(self_fqdn)" ]; then
   log "already the master"
   exit 0
 fi
+
+# Taken in a subshell, where $$ is still the PID of this script.
+if ! holder=$(take_handover_lock); then
+  log "another handover is running in this pod (pid $holder): nothing done here"
+  exit 1
+fi
+lock_held=yes
 
 if ! sentinel=$(pick_sentinel); then
   log "no Sentinel names this pod as master, nothing to hand over"
