@@ -66,7 +66,7 @@ The second is there because, after a restart, Sentinel needs a DNS answer with t
 
 The chart is published to `oci://ghcr.io/kinoute/charts/kvrocks`, signed with cosign by the workflow that pushed it. From a clone of this repository, `./helm/kvrocks` replaces that address.
 
-1. Create the password. It must not contain whitespace, double quotes or backslashes, nor be empty: with an empty key in the Secret, Kvrocks and Sentinel refuse to start.
+1. Create the password. It must not contain whitespace, double or single quotes, or backslashes, nor be empty: with an empty key in the Secret, Kvrocks and Sentinel refuse to start.
 
    ```bash
    kubectl create secret generic kvrocks-auth --from-literal=password='change-me'
@@ -93,7 +93,7 @@ The chart is published to `oci://ghcr.io/kinoute/charts/kvrocks`, signed with co
    kubectl get pods -l app.kubernetes.io/instance=db
    ```
 
-4. Check that a write goes through the write endpoint, reaches both replicas and is served by the read Service.
+4. Check that a write goes through the write endpoint, reaches two replicas and is served by the read Service. `WAIT` counts every replica attached to the master: a backup agent replicating from it counts as one.
 
    ```bash
    helm test db
@@ -106,7 +106,7 @@ Requirements:
 - Kubernetes 1.34 or later, the oldest version the end-to-end scenarios run on.
 - Three schedulable nodes: by default each of the three Kvrocks pods needs a node of its own (`podAntiAffinity: hard`).
 - Kvrocks 2.16.0 or later in `replication` mode, the first version with `CLIENT PAUSE WRITE`. The chart refuses an older `image.tag` it can read, and the handover script refuses to run on an older Kvrocks pinned by digest.
-- A password without whitespace, quotes or backslashes: HAProxy sends it in its health checks. An empty one keeps the pods from starting.
+- A password without whitespace, double or single quotes, or backslashes: HAProxy sends it in its health checks. An empty one keeps the pods from starting.
 
 ## Usage
 

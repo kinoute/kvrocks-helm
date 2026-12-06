@@ -91,7 +91,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 - Kubernetes `>=1.34.0-0`, the oldest version the end-to-end scenarios run on. Sentinel and the fencing loop run as native sidecars.
 - Three schedulable nodes with the default `podAntiAffinity: hard`: each Kvrocks pod needs a node of its own.
 - Kvrocks 2.16.0 or later in `replication` mode, the first version with `CLIENT PAUSE WRITE`.
-- A password without whitespace, double quotes or backslashes: HAProxy sends it in its health checks. An empty one keeps the pods from starting.
+- A password without whitespace, double or single quotes, or backslashes: HAProxy sends it in its health checks. An empty one keeps the pods from starting.
 - With a memory limit, a block cache of at most half of it. Kvrocks caches 4 GB of blocks unless `config` sets `rocksdb.block_cache_size`, and the chart refuses more than half the limit.
 
 ## FAQ
@@ -102,7 +102,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 
 **Do clients lose writes during a rolling update or a node drain?** Not an acknowledged one in the scenarios. The master pauses writes, waits until every replica Sentinel may promote holds them all, then hands its role over: clients wait about 3 s and reconnect once. One exception: Kvrocks does not pause `EXEC`, so a transaction whose `EXEC` arrives during that pause is dropped, with an empty reply. See the [caveats](https://github.com/kinoute/kvrocks-helm#caveats).
 
-**What does `helm test` check?** A write through the write endpoint, read back, held by at least both replicas according to the master (`WAIT`), then read through the read Service. "The write reached 1 of the 2 replicas" means a replica is down or not following the master.
+**What does `helm test` check?** A write through the write endpoint, read back, held by at least two replicas according to the master (`WAIT`), then read through the read Service. `WAIT` counts every replica attached to the master, a backup agent replicating from it included: two of them, not necessarily the two pods of the chart. "The write reached 1 of the 2 replicas" means a replica is down or not following the master.
 
 **Why exactly 3 pods?** It is the only count the failure scenarios run with. More pods would keep the handover's write pause across more Sentinels than was measured.
 
@@ -117,7 +117,7 @@ Replication is asynchronous: when the master dies, the writes it acknowledged in
 | affinity | object | `{}` | Replaces the default affinity entirely: the anti-affinity of `podAntiAffinity` is gone, and nothing keeps two Kvrocks pods off one node unless it says so. `nodeAffinity` cannot be set with it. |
 | architecture | string | `"replication"` | `replication`: one master and its replicas, with Sentinel failover and an HAProxy write endpoint. `standalone`: a single Kvrocks, no Sentinel, no HAProxy. |
 | auth.existingSecret | string | `""` | Name of an existing Secret holding the password. Takes precedence over `password`. |
-| auth.password | string | `""` | Password stored in a Secret created by the chart. Prefer `existingSecret`. It must not contain whitespace, double quotes or backslashes. |
+| auth.password | string | `""` | Password stored in a Secret created by the chart. Prefer `existingSecret`. It must not contain whitespace, double or single quotes, or backslashes. |
 | auth.secretKey | string | `"password"` | Key of the password in the Secret. |
 | clusterDomain | string | `"cluster.local"` | DNS domain of the cluster, used to build the pods' fully qualified names. |
 | commonAnnotations | object | `{}` | Annotations added to every resource, but not to the pods, where a change would restart them (`podAnnotations` and `haproxy.podAnnotations` are there for that), nor to the volume claims, which a StatefulSet cannot change. |
