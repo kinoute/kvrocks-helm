@@ -47,7 +47,7 @@ auth:
   # -- Key of the password in the Secret.
   secretKey: password
   # -- Password stored in a Secret created by the chart. Prefer `existingSecret`.
-  # It must not contain whitespace, double quotes or backslashes.
+  # It must not contain whitespace, double or single quotes, or backslashes.
   password: ""
 
 # -- Port clients reach Kvrocks on. With TLS it is the TLS port, and the traffic that stays
