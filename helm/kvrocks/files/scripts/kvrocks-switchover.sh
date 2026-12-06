@@ -71,8 +71,6 @@ done
 writes_held=no
 target_priority=""
 lock_held=no
-# Next to the write holds, on the `tmp` volume: it holds the PID of the running handover.
-HANDOVER_LOCK="${WRITE_HOLDS_DIR%/*}/handover.lock"
 
 # Whether $1 is the PID of another handover still running. The containers of the pod share
 # one process namespace, where PIDs come back fast: the command line tells a handover apart.
@@ -94,13 +92,21 @@ take_handover_lock() {
   else
     holder=$(cat "$HANDOVER_LOCK" 2>/dev/null) || true
     if ! handover_runs "$holder"; then
-      # Left by a handover that was killed, or before the pod restarted. Two handovers that
-      # find it at the same moment could both take it; nothing covers that.
-      rm -f "$HANDOVER_LOCK"
-      if ln "$HANDOVER_LOCK.$$" "$HANDOVER_LOCK" 2>/dev/null; then
-        taken=yes
+      # Left by a handover that was killed. Two handovers may find it at the same moment:
+      # only the one that makes the recovery directory takes it over, and only while it
+      # still holds the PID found dead. The other one refuses, as before a live handover.
+      if mkdir "$HANDOVER_LOCK.recovery" 2>/dev/null; then
+        if [ "$(cat "$HANDOVER_LOCK" 2>/dev/null)" = "$holder" ]; then
+          rm -f "$HANDOVER_LOCK"
+        fi
+        if ln "$HANDOVER_LOCK.$$" "$HANDOVER_LOCK" 2>/dev/null; then
+          taken=yes
+        else
+          holder=$(cat "$HANDOVER_LOCK" 2>/dev/null) || true
+        fi
+        rmdir "$HANDOVER_LOCK.recovery"
       else
-        holder=$(cat "$HANDOVER_LOCK" 2>/dev/null) || true
+        holder=""
       fi
     fi
   fi
@@ -257,7 +263,8 @@ cleanup() {
   if [ -n "$target_priority" ]; then
     restore_target_priority
   fi
-  if [ "$lock_held" = yes ]; then
+  # Only while it holds this PID: a lock taken over by another handover is that one's.
+  if [ "$lock_held" = yes ] && [ "$(cat "$HANDOVER_LOCK" 2>/dev/null)" = "$$" ]; then
     rm -f "$HANDOVER_LOCK"
   fi
 }

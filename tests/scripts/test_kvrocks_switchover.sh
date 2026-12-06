@@ -378,11 +378,8 @@ test_a_lost_session_after_the_failover_does_not_stop_the_handover() {
   assert_called "localhost:6379 slaveof kv-1.h 6379"
 }
 
-# Two handovers in one pod share one write pause: the second, giving up, would lift the pause
-# the first still needs while Sentinel promotes a replica.
-test_a_second_handover_refuses_and_leaves_the_pause_alone() {
-  cluster_ready
-  # The first request is accepted and its failover never completes; any later one is refused.
+# The first failover request is accepted and never completes; any later one is refused.
+first_failover_never_completes() {
   handler localhost:26379 "sentinel failover kvrocks" <<'HANDLER'
 if [ -e "$WORLD/failover-requested" ]; then
   echo "NOGOODSLAVE No suitable replica to promote"
@@ -391,6 +388,13 @@ else
   echo OK
 fi
 HANDLER
+}
+
+# Two handovers in one pod share one write pause: the second, giving up, would lift the pause
+# the first still needs while Sentinel promotes a replica.
+test_a_second_handover_refuses_and_leaves_the_pause_alone() {
+  cluster_ready
+  first_failover_never_completes
   SENTINEL_FAILOVER_TIMEOUT_MS=8000 /scripts/kvrocks-switchover.sh --stopping >"$WORLD/first" 2>&1 &
   first=$!
   wait_until 'calls | grep -q "sentinel failover"'
@@ -439,6 +443,73 @@ test_the_lock_is_given_back_when_a_handover_ends() {
   switchover
   assert_eq 0 "$STATUS" "exit status of the handover that completes"
   [ ! -e "$WORLD/handover.lock" ] || fail "a handover that completed kept the lock"
+}
+
+# A cat for the handovers A and B ($WHO), run with $WORLD/bin first in their PATH. Each one's
+# first read of the stale lock $1 returns once both have read it, and B's once A has put
+# something else in the lock: both judge it stale before either takes it over.
+both_read_the_stale_lock() { # $1: content of the stale lock
+  mkdir -p "$WORLD/bin"
+  cat >"$WORLD/bin/cat" <<WRAPPER
+#!/bin/sh
+real=$(command -v cat)
+lock="\$WORLD/handover.lock"
+[ "\$1" = "\$lock" ] || exec "\$real" "\$@"
+seen=\$("\$real" "\$lock")
+if [ "\$seen" = "$1" ] && [ ! -e "\$WORLD/read-\$WHO" ]; then
+  touch "\$WORLD/read-\$WHO"
+  tries=0
+  while [ "\$tries" -lt 100 ]; do
+    if [ -e "\$WORLD/read-A" ] && [ -e "\$WORLD/read-B" ] &&
+      { [ "\$WHO" = A ] || [ "\$("\$real" "\$lock" 2>/dev/null)" != "$1" ]; }; then
+      break
+    fi
+    tries=\$((tries + 1))
+    sleep 0.05
+  done
+fi
+printf '%s\n' "\$seen"
+WRAPPER
+  chmod +x "$WORLD/bin/cat"
+}
+
+# Two handovers find the lock of one that was killed: only one of them may take it over.
+test_two_handovers_that_find_a_stale_lock_do_not_both_take_it() {
+  cluster_ready
+  first_failover_never_completes
+  sh -c 'exit 0' &
+  dead=$!
+  wait "$dead"
+  echo "$dead" >"$WORLD/handover.lock"
+  both_read_the_stale_lock "$dead"
+  PATH="$WORLD/bin:$PATH" WHO=A SENTINEL_FAILOVER_TIMEOUT_MS=8000 \
+    /scripts/kvrocks-switchover.sh --stopping >"$WORLD/first" 2>&1 &
+  first=$!
+  STATUS=0
+  PATH="$WORLD/bin:$PATH" WHO=B timeout 30 /scripts/kvrocks-switchover.sh >"$WORLD/out" 2>&1 || STATUS=$?
+  lock=$(cat "$WORLD/handover.lock" 2>/dev/null) || true
+  # Past the request, the first one ignores TERM.
+  kill -KILL "$first"
+  wait "$first" || true
+  assert_eq 1 "$STATUS" "exit status of the second handover"
+  grep -q 'another handover is running' "$WORLD/out" || fail "the second handover ran; its output was:
+$(cat "$WORLD/out")
+and the first one's:
+$(cat "$WORLD/first")"
+  assert_eq "$first" "$lock" "PID in the lock"
+  assert_not_called "localhost:6379 client unpause"
+}
+
+# A handover only deletes the lock while it holds its PID.
+test_a_handover_leaves_a_lock_that_is_no_longer_its_own() {
+  cluster_ready
+  handler localhost:26379 "sentinel failover kvrocks" <<'HANDLER'
+echo 4242 >"$WORLD/handover.lock"
+echo "NOGOODSLAVE No suitable replica to promote"
+HANDLER
+  switchover
+  assert_eq 1 "$STATUS" "exit status"
+  assert_eq 4242 "$(cat "$WORLD/handover.lock" 2>/dev/null)" "PID in the lock"
 }
 
 # The failover request gets no answer within the script's timeout.

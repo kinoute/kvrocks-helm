@@ -92,6 +92,8 @@ kv_role() { # $1: host
 # paused, and none lifts a pause another still holds. The directory is on the `tmp` volume,
 # which the kvrocks and fence containers share.
 WRITE_HOLDS_DIR=${WRITE_HOLDS_DIR:-/tmp/write-holds}
+# Holds the PID of the handover running in the kvrocks container (see kvrocks-switchover.sh).
+HANDOVER_LOCK="${WRITE_HOLDS_DIR%/*}/handover.lock"
 # What the fencing sidecar knows of this Kvrocks process, kept for when the sidecar restarts.
 FENCE_STATE_DIR=${FENCE_STATE_DIR:-/tmp/fence}
 
