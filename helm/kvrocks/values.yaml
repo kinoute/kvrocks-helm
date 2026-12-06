@@ -4,7 +4,7 @@ nameOverride: ""
 fullnameOverride: ""
 # -- DNS domain of the cluster, used to build the pods' fully qualified names.
 clusterDomain: cluster.local
-# -- Labels added to every resource.
+# -- Labels added to every resource, the pods included: changing them restarts every pod.
 commonLabels: {} # @schema additionalProperties:true
 # -- Annotations added to every resource, but not to the pods, where a change would restart
 # them (`podAnnotations` and `haproxy.podAnnotations` are there for that), nor to the volume

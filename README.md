@@ -240,13 +240,42 @@ To restore, follow the migration above with the backup as the data, keeping only
 
 On data with no `sentinel/sentinel.conf` next to it, restored or migrated, pod 0 drops the history of the write-ahead log before Kvrocks opens it, and the other pods copy the data with a full sync. Replaying that history instead, they would publish every message of the old cluster again, the hellos of its Sentinels among them, and the new Sentinels would follow failovers long gone. Until pod 0 restarts, its log is not archived: a replica that falls behind its live log copies the data again.
 
+### After a loss of majority
+
+With two pods out of three gone, nothing fails over and writes stop. HAProxy refuses connections, since no majority of Sentinels names a master. A surviving master stays paused by the fencing, and a surviving replica stays read-only.
+
+If the missing pods come back with their volumes, do nothing: they rejoin, the Sentinels have a majority again, and writes resume.
+
+Otherwise, pick the copy that has authority before you rebuild anything:
+
+1. It is the volume of the last master. Of the `sentinel/sentinel.conf` files that survive, the one with the highest config epoch names that master, the rule a pod follows when it starts. On each pod that survives:
+
+   ```bash
+   kubectl exec <pod> -c kvrocks -- grep -E '^sentinel (monitor|config-epoch) ' /var/lib/kvrocks/sentinel/sentinel.conf
+   ```
+
+2. If the volume of that master is lost, the surviving replica has authority. The writes it had not received yet are lost, as after a crash.
+3. Delete no volume claim before that copy is safe somewhere else.
+4. Rebuild the release as a restore (see [Backup and restore](#backup-and-restore)), with the `db/` directory of that copy on the claim of pod 0.
+
+No scenario runs this procedure.
+
 ### Upgrading the chart
 
-A new version of the chart restarts the pods only when it changes what they run: an image, the configuration of Kvrocks or of HAProxy, or the scripts. The rolling update then restarts every Kvrocks pod, with one handover of the master. A version that changes none of these, a new alert rule for instance, restarts nothing: test `tests/chart/pod-templates.sh` checks it on every change.
+A new version of the chart restarts the pods only when it changes what they run: an image, the configuration of Kvrocks or of HAProxy, or the scripts. The rolling update then restarts every Kvrocks pod, with one handover of the master. A version that changes none of these, a new alert rule for instance, restarts nothing: test `tests/chart/pod-templates.sh` checks it on every change. A change of `commonLabels` does restart every pod, Kvrocks and HAProxy: unlike `commonAnnotations`, they also go on the pods.
 
 From 1.x to 2.0.0, the chart refuses a block cache larger than half of `resources.limits.memory` (see [Sizing](#sizing)). A release with a memory limit under 8 GiB and no `rocksdb.block_cache_size` in `config` caches 4 GB of blocks, so its upgrade fails: set the cache first, to the value the error gives or less. The upgrade itself restarts no pod.
 
-Some values cannot change once the release is installed. Kubernetes refuses any change to the volume claims of a StatefulSet, so `helm upgrade` fails on a new `persistence.size`, `persistence.storageClass` or `persistence.accessModes`. `nameOverride` and `fullnameOverride` rename every resource and change the selector of the StatefulSet. The port in clear has its own section under [TLS](#tls).
+Some values cannot change once the release is installed. Kubernetes refuses any change to the volume claims of a StatefulSet, so `helm upgrade` fails on a new `persistence.size`, `persistence.storageClass` or `persistence.accessModes`. The port in clear has its own section under [TLS](#tls).
+
+`nameOverride` and `fullnameOverride` are not a way to rename a release either:
+
+- A new `fullnameOverride`, or a new `nameOverride` without `fullnameOverride`, changes the name of the StatefulSet. Helm creates a new one, whose pods start on new, empty claims `data-<new name>-N`, then deletes the old one.
+- The data stays on the old claims, which nothing uses any more. With `persistence.retentionPolicy.whenDeleted: Delete`, deleting the old StatefulSet deletes them, and the data with them.
+- The write Service changes its name too, so clients lose their address.
+- A new `nameOverride` under an unchanged `fullnameOverride` keeps the name of the StatefulSet and changes its selector, which Kubernetes refuses: the upgrade fails.
+
+No scenario covers any of these.
 
 To grow the volumes all the same, when the StorageClass has `allowVolumeExpansion: true` (no scenario covers this):
 
@@ -396,6 +425,7 @@ With data: `large_dataset` wrote 10 GiB shaped like a production workload, 30.4 
 - **Not tested behind a service mesh.**
 - **IPv4 only.** Kvrocks listens on `0.0.0.0`: in a cluster whose pods only have IPv6 addresses, the other pods and HAProxy reach it over IPv6, where it does not listen. Nothing was tested on a dual-stack cluster either.
 - **External replicas can be promoted.** Anything that attaches to the master as a replica, a backup job for instance, is seen by Sentinel as a candidate. Start it with `slave-priority 0`.
+- **`ROLE` crashes a replica during a full sync.** Kvrocks 2.17.0 crashes when it answers `ROLE` while it copies the database from its master ([apache/kvrocks#3666](https://github.com/apache/kvrocks/issues/3666)). The probes and scripts of the chart read `INFO` instead, but a client or a monitoring tool that sends `ROLE` to a replica in the middle of a full sync makes it restart.
 - **`connected_slaves` over-counts.** Kvrocks keeps counting a replica whose pod is gone until TCP gives up on it, minutes later. The alerts look at the replicas instead.
 - **Versions.** Everything was tested with Kvrocks 2.17.0, Valkey Sentinel 9.0.6, HAProxy 3.2.25 and Kubernetes 1.37 on Kind, the quick scenarios (`make e2e-quick`) on Kubernetes 1.34 on Kind too, plus the scenarios that leave the nodes alone on a managed Kubernetes 1.34 with Cilium, and nothing else. Run `make e2e` again before bumping any of them.
 - **Full syncs.** A handover or a rolling update does not make replicas copy the whole database again: the end-to-end scenarios check it. After a crash or a plain `SENTINEL FAILOVER`, a former master that holds writes the new one never got does copy everything again, on purpose (`use-rsid-psync yes`). On a large volume that takes a while.
