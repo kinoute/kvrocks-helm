@@ -53,6 +53,12 @@ tests:
           path: data["kvrocks.conf"]
           pattern: (?m)^use-rsid-psync yes$
 
+  - it: replicates the namespaces by default
+    asserts:
+      - matchRegex:
+          path: data["kvrocks.conf"]
+          pattern: (?m)^repl-namespace-enabled yes$
+
   - it: renders each config entry as a "key value" line
     set:
       config:
@@ -74,6 +80,9 @@ tests:
       - matchRegex:
           path: data["kvrocks.conf"]
           pattern: (?m)^use-rsid-psync yes$
+      - matchRegex:
+          path: data["kvrocks.conf"]
+          pattern: (?m)^repl-namespace-enabled yes$
 
   - it: renders a true boolean as yes
     set:

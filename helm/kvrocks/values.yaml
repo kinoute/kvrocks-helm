@@ -92,6 +92,10 @@ config: # @schema additionalProperties:true
   # replication from its sequence number alone and silently diverge from the new master.
   # The chart refuses to turn it off, or to remove it, in replication mode.
   use-rsid-psync: "yes" # @schema type:[string,boolean]
+  # Keeps the namespaces and their tokens in the database, where they follow replication and
+  # survive a restart: kvrocks.conf, where Kvrocks stores them otherwise, is written again
+  # at every start. Kvrocks cannot turn this off once it has been on.
+  repl-namespace-enabled: "yes" # @schema type:[string,boolean]
 
 persistence:
   # -- Keeps the data on a PersistentVolumeClaim per pod. `replication` requires it. In
