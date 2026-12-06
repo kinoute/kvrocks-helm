@@ -221,6 +221,54 @@ test_a_sentinel_that_missed_the_failover_is_not_followed() {
   assert_called "localhost:6379 client unpause"
 }
 
+# Makes SENTINEL FAILOVER on the local Sentinel succeed, after which each Sentinel holds the
+# view given as "<Sentinel host> <config epoch> <master>".
+views_after_failover() {
+  printf '%s\n' "$@" >"$WORLD/views-after-failover"
+  handler localhost:26379 "sentinel failover kvrocks" <<'HANDLER'
+while read -r sentinel epoch master; do
+  dir="$WORLD/$sentinel:26379"
+  printf '%s\n%s\n' "$master" 6379 >"$dir/sentinel_get-master-addr-by-name_kvrocks"
+  printf 'name\nkvrocks\nip\n%s\nflags\nmaster\nconfig-epoch\n%s\n' "$master" "$epoch" >"$dir/sentinel_master_kvrocks"
+done <"$WORLD/views-after-failover"
+echo OK
+HANDLER
+}
+
+# Two failovers this handover did not see: the newest views name this pod again.
+test_an_older_view_does_not_outweigh_newer_ones_naming_this_pod() {
+  cluster_ready
+  views_after_failover "localhost 12 kv-0.h" "kv-1.h 12 kv-0.h" "kv-2.h 11 kv-1.h"
+  switchover
+  assert_not_called "localhost:6379 slaveof"
+}
+
+# One epoch promotes one pod: two names at the newest epoch tell nothing yet.
+test_two_masters_at_the_newest_epoch_demote_nothing() {
+  cluster_ready
+  views_after_failover "localhost 12 kv-1.h" "kv-1.h 12 kv-2.h" "kv-2.h 1 kv-0.h"
+  switchover
+  assert_not_called "localhost:6379 slaveof"
+}
+
+# The leader of the failover names this pod with the new epoch until it switches the master.
+test_the_new_master_at_the_newest_epoch_is_followed() {
+  cluster_ready
+  views_after_failover "localhost 12 kv-0.h" "kv-1.h 12 kv-1.h" "kv-2.h 1 kv-0.h"
+  switchover
+  assert_eq 0 "$STATUS" "exit status"
+  assert_called "localhost:6379 slaveof kv-1.h 6379"
+}
+
+test_the_newest_epoch_wins_over_an_older_one() {
+  cluster_ready
+  views_after_failover "localhost 12 kv-1.h" "kv-1.h 11 kv-2.h" "kv-2.h 11 kv-2.h"
+  switchover
+  assert_eq 0 "$STATUS" "exit status"
+  assert_called "localhost:6379 slaveof kv-1.h 6379"
+  assert_not_called "localhost:6379 slaveof kv-2.h"
+}
+
 # The failover request is accepted, then no Sentinel answers any more: each one asked costs
 # the handover a full probe timeout.
 silence_every_sentinel_on_failover() {
