@@ -108,6 +108,67 @@ test_when_every_sentinel_is_in_tilt_mode_one_is_asked_all_the_same() {
 $(cat "$WORLD/out")"
 }
 
+# kv-2 was master until a moment ago: the Sentinel of kv-1 read its INFO just before it
+# stepped down, and reads it again on its third answer from now.
+kv_1_sees_kv_2_as_master_until_its_third_answer() {
+  handler kv-1.h:26379 "sentinel replicas kvrocks" <<'HANDLER'
+answers=$(($(cat "$WORLD/answers" 2>/dev/null || echo 0) + 1))
+echo "$answers" >"$WORLD/answers"
+role=master
+if [ "$answers" -ge 3 ]; then
+  role=slave
+fi
+if [ "$answers" -eq 3 ]; then
+  echo "kv-1.h:26379 now sees kv-2.h as a replica" >>"$WORLD/calls"
+fi
+printf 'name\nkv-1.h:6379\nip\nkv-1.h\nflags\nslave\nlast-ok-ping-reply\n300\nrole-reported\nslave\nslave-priority\n100\n'
+printf 'name\nkv-2.h:6379\nip\nkv-2.h\nflags\nslave\nlast-ok-ping-reply\n300\nrole-reported\n%s\nslave-priority\n100\n' "$role"
+HANDLER
+}
+
+# Promoted while a peer Sentinel still holds it for a master, kv-2 would be turned back into a
+# replica by that peer, and the failover would wait out its timeout.
+test_writes_are_paused_only_once_every_sentinel_sees_the_candidates_as_replicas() {
+  cluster_ready
+  kv_1_sees_kv_2_as_master_until_its_third_answer
+  switchover
+  assert_eq 0 "$STATUS" "exit status"
+  seen=$(line_of "kv-1.h:26379 now sees kv-2.h as a replica")
+  paused=$(line_of "localhost:6379 client pause")
+  [ -n "$seen" ] && [ "$seen" -lt "$paused" ] ||
+    fail "writes must be paused only once every Sentinel sees kv-2 as a replica; calls were:
+$(calls | sed 's/^/      /')"
+  grep -q 'the Sentinel on kv-1.h last saw kv-2.h report itself as master' "$WORLD/out" ||
+    fail "no word of the wait; output was:
+$(cat "$WORLD/out")"
+}
+
+test_a_sentinel_that_keeps_seeing_a_candidate_as_master_delays_the_handover_only_so_long() {
+  cluster_ready
+  sentinel_replicas kv-1.h "kv-1.h slave 300 100" "kv-2.h slave 300 100 master"
+  export INFO_SEEN_TIMEOUT_SECONDS=1
+  switchover
+  assert_eq 0 "$STATUS" "exit status"
+  assert_called "localhost:26379 sentinel failover kvrocks"
+  grep -q 'WARNING: a Sentinel still sees a replica as master' "$WORLD/out" ||
+    fail "no warning; output was:
+$(cat "$WORLD/out")"
+}
+
+# Sentinel promotes none but the candidates: a replica it cannot reach is not waited for.
+test_a_replica_sentinel_cannot_promote_does_not_delay_the_handover() {
+  cluster_ready
+  sentinel_replicas localhost "kv-1.h slave 300 100" "kv-2.h slave,s_down 300 100"
+  sentinel_replicas kv-1.h "kv-1.h slave 300 100" "kv-2.h slave,disconnected 300 100 master"
+  export INFO_SEEN_TIMEOUT_SECONDS=1
+  switchover
+  assert_eq 0 "$STATUS" "exit status"
+  if grep -q 'report itself as master' "$WORLD/out"; then
+    fail "waited for a replica Sentinel cannot promote; output was:
+$(cat "$WORLD/out")"
+  fi
+}
+
 test_no_handover_on_a_kvrocks_that_cannot_pause_writes() {
   cluster_ready
   reply localhost:6379 "client pause" "ERR syntax error"
@@ -658,7 +719,7 @@ test_to_a_replica_sentinel_cannot_promote_hands_nothing_over() {
 test_to_gives_up_before_pausing_when_sentinel_does_not_read_the_priority() {
   steered_cluster_ready
   reply kv-2.h:6379 "config set slave-priority" "OK"
-  export PRIORITY_SEEN_TIMEOUT_SECONDS=1
+  export INFO_SEEN_TIMEOUT_SECONDS=1
   switchover --to kv-2
   assert_eq 1 "$STATUS" "exit status"
   assert_not_called "localhost:6379 client pause"

@@ -176,7 +176,8 @@ extraVolumeMounts: []
 sidecars: []
 
 # -- Seconds a pod gets to stop: the master handover, then Kvrocks flushing its WAL. At
-# least `switchover.pauseMilliseconds` plus `sentinel.failoverTimeoutMilliseconds`, plus 30 s.
+# least `switchover.pauseMilliseconds` plus `sentinel.failoverTimeoutMilliseconds`, plus 45 s:
+# the handover may first wait 15 s for the Sentinels, and Kvrocks needs 30 s to stop.
 terminationGracePeriodSeconds: 120
 
 # -- Security context of the Kvrocks pods. 999 is the user of the Kvrocks image.

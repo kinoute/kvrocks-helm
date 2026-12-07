@@ -41,8 +41,9 @@ RENEWAL_MARGIN_MS=500
 DEMOTE_ATTEMPTS=30
 # Sentinel promotes the up-to-date replica with the lowest priority; the default is 100.
 TARGET_PRIORITY=1
-# Sentinel reads the priority of each replica from its INFO, every ten seconds.
-PRIORITY_SEEN_TIMEOUT_SECONDS=${PRIORITY_SEEN_TIMEOUT_SECONDS:-15}
+# Sentinel reads the INFO of each replica every ten seconds: the priority and the role it
+# reports. The chart counts this wait in the grace period of the pods.
+INFO_SEEN_TIMEOUT_SECONDS=${INFO_SEEN_TIMEOUT_SECONDS:-15}
 USAGE="usage: kvrocks-switchover.sh [--stopping] [--to <pod name>]"
 
 stopping=no
@@ -188,13 +189,55 @@ steer_to_target() {
     exit 1
   fi
   kv_cli "$target" config set slave-priority "$TARGET_PRIORITY" >/dev/null
-  deadline=$(($(now_ms) + PRIORITY_SEEN_TIMEOUT_SECONDS * 1000))
+  deadline=$(($(now_ms) + INFO_SEEN_TIMEOUT_SECONDS * 1000))
   until [ "$(sentinel_priority_of "$sentinel" "$target")" = "$TARGET_PRIORITY" ]; do
     if [ "$(now_ms)" -ge "$deadline" ]; then
       log "Sentinel did not read the new priority of $target in time, no handover"
       exit 1
     fi
     sleep "$POLL_SECONDS"
+  done
+}
+
+# The candidates a Sentinel last saw report themselves as master, as "<Sentinel> <replica>".
+# A Sentinel that does not answer adds none.
+candidates_seen_as_master() {
+  local host listed
+  listed=" $(printf '%s\n' "$candidates" | tr '\n' ' ')"
+  for host in localhost $(peer_fqdns); do
+    (
+      CLI_TIMEOUT_SECONDS=$PROBE_TIMEOUT_SECONDS
+      sentinel_cli "$host" sentinel replicas "$SENTINEL_MASTER_NAME"
+    ) | tr -d '\r' | paste - - | awk -F '\t' -v sentinel="$host" -v listed="$listed" '
+      $1 == "ip" { replica = $2 }
+      $1 == "role-reported" && $2 == "master" && index(listed, " " replica " ") { print sentinel, replica }'
+  done
+}
+
+# A replica that a peer Sentinel still holds for a master, from an INFO it read up to ten
+# seconds earlier, does not stay promoted: that peer takes the promotion for a replica gone
+# rogue and turns it back into a replica (+convert-to-slave). The failover then waits out its
+# timeout and gives up, writes paused all along. It happens to a pod that was master a few
+# seconds before, when a peer read its INFO just before it stepped down: a rolling update
+# right after a handover. Done before writes are paused: that can take ten seconds.
+# Past the timeout the handover goes on all the same: Sentinel may promote another candidate,
+# and giving up now would leave the same failover to follow once this pod stops.
+wait_until_seen_as_replicas() {
+  local seen deadline
+  seen=$(candidates_seen_as_master)
+  [ -n "$seen" ] || return 0
+  printf '%s\n' "$seen" | while read -r host replica; do
+    log "the Sentinel on $host last saw $replica report itself as master"
+  done
+  log "waiting until every Sentinel reads it again, up to $INFO_SEEN_TIMEOUT_SECONDS s"
+  deadline=$(($(now_ms) + INFO_SEEN_TIMEOUT_SECONDS * 1000))
+  while [ -n "$seen" ]; do
+    if [ "$(now_ms)" -ge "$deadline" ]; then
+      log "WARNING: a Sentinel still sees a replica as master: handing over all the same, and if Sentinel promotes that replica, it may turn it back and give the failover up after $((SENTINEL_FAILOVER_TIMEOUT_MS / 1000)) s"
+      return 0
+    fi
+    sleep "$POLL_SECONDS"
+    seen=$(candidates_seen_as_master)
   done
 }
 
@@ -428,6 +471,7 @@ fi
 if [ -n "$target" ]; then
   steer_to_target
 fi
+wait_until_seen_as_replicas
 
 started=$(now_ms)
 pause_ends=$((started + SWITCHOVER_PAUSE_MS))
