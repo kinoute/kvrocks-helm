@@ -72,7 +72,8 @@ config-epoch
 $3"
 }
 
-sentinel_replicas() { # $1: Sentinel host, then "<host> <flags> <last-ok-ping-reply ms> <priority>" per replica
+# The role is the one the replica last reported in its INFO, slave by default.
+sentinel_replicas() { # $1: Sentinel host, then "<host> <flags> <last-ok-ping-reply ms> <priority> [<role>]" per replica
   sentinel=$1
   shift
   out=""
@@ -87,6 +88,8 @@ flags
 $2
 last-ok-ping-reply
 $3
+role-reported
+${5:-slave}
 slave-priority
 $4
 "

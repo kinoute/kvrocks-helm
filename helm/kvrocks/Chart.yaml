@@ -47,7 +47,7 @@ annotations:
     - kind: changed
       description: repl-namespace-enabled is yes by default, so namespaces follow replication; Kvrocks cannot turn it off once it has been on
     - kind: changed
-      description: The install or upgrade fails on use-rsid-psync other than yes, selector labels in commonLabels or podLabels, metrics-auth as a volume or sidecar name, FENCE_STATE_DIR in extraEnv, and HAProxy role checks slower than the write pause
+      description: The install or upgrade fails on use-rsid-psync other than yes, selector labels in commonLabels or podLabels, metrics-auth as a volume or sidecar name, FENCE_STATE_DIR in extraEnv, HAProxy role checks slower than the write pause, and a terminationGracePeriodSeconds that does not cover the 15 s a handover may now wait for the Sentinels
     - kind: changed
       description: The aggregated alerts carry the namespace and service of their release
     - kind: fixed
@@ -58,6 +58,8 @@ annotations:
       description: One handover at a time in a pod, the preStop hook included; a handover keeps writes paused while the Sentinels are silent and follows only the newest Sentinel epoch
     - kind: fixed
       description: kvrocks-switchover.sh --to exits 3 when Sentinel promotes another pod
+    - kind: fixed
+      description: A handover right after another one, such as the rolling update that follows kvrocks-switchover.sh --to, waits until every Sentinel sees the former master as a replica, instead of stopping writes for the whole failover timeout when Sentinel promotes it
     - kind: fixed
       description: helm test accepts extra replicas and checks the server certificate against tls.ca.secret
     - kind: added

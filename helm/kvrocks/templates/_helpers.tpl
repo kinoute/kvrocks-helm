@@ -259,7 +259,7 @@ settings from the environment: a write-holds directory of its own would let the 
 the handover holds, and a fence state directory of its own would leave what the fence knew of a
 former Kvrocks process for the next one to be fenced on.
 */}}
-{{- $chartEnv := list "WRITE_HOLDS_DIR" "FENCE_STATE_DIR" "PRIORITY_SEEN_TIMEOUT_SECONDS" }}
+{{- $chartEnv := list "WRITE_HOLDS_DIR" "FENCE_STATE_DIR" "INFO_SEEN_TIMEOUT_SECONDS" }}
 {{- range (include "kvrocks.topologyEnv" . | fromYamlArray) }}
 {{- $chartEnv = append $chartEnv .name }}
 {{- end }}
@@ -385,15 +385,17 @@ render that skips it must not compare garbage.
 {{- fail (printf "haproxy.check.fall times haproxy.check.interval (%d ms) must be lower than switchover.pauseMilliseconds (%d): after a handover the former master holds writes that long, and HAProxy must cut the connections still open to it first" $cutMilliseconds (int64 .Values.switchover.pauseMilliseconds)) }}
 {{- end }}
 {{- /*
-The preStop hook of a master runs the handover: the write pause, then at worst the whole
-failover timeout of Sentinel. Kvrocks then stops and flushes its WAL. Killed before, the pod
-leaves the failover to finish without it, writes paused.
+The preStop hook of a master runs the handover: up to 15 s for every Sentinel to see the
+replicas as replicas (INFO_SEEN_TIMEOUT_SECONDS of kvrocks-switchover.sh), the write pause,
+then at worst the whole failover timeout of Sentinel. Kvrocks then stops and flushes its WAL.
+Killed before, the pod leaves the failover to finish without it, writes paused.
 */}}
+{{- $infoSeenSeconds := 15 }}
 {{- $stopSeconds := 30 }}
 {{- $handoverSeconds := div (add (int64 .Values.switchover.pauseMilliseconds) (int64 .Values.sentinel.failoverTimeoutMilliseconds) 999) 1000 }}
-{{- $minGraceSeconds := add $handoverSeconds $stopSeconds }}
+{{- $minGraceSeconds := add $infoSeenSeconds $handoverSeconds $stopSeconds }}
 {{- if lt (int64 .Values.terminationGracePeriodSeconds) $minGraceSeconds }}
-{{- fail (printf "terminationGracePeriodSeconds must be at least %d: the handover of a master can take switchover.pauseMilliseconds plus sentinel.failoverTimeoutMilliseconds, then Kvrocks needs %d s to stop" $minGraceSeconds $stopSeconds) }}
+{{- fail (printf "terminationGracePeriodSeconds must be at least %d: the handover of a master can wait %d s for the Sentinels, then take switchover.pauseMilliseconds plus sentinel.failoverTimeoutMilliseconds, and Kvrocks needs %d s to stop" $minGraceSeconds $infoSeenSeconds $stopSeconds) }}
 {{- end }}
 {{- end }}
 {{- end }}

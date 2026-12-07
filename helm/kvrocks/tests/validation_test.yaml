@@ -140,20 +140,20 @@ tests:
       terminationGracePeriodSeconds: 60
     asserts:
       - failedTemplate:
-          errorMessage: "terminationGracePeriodSeconds must be at least 95: the handover of a master can take switchover.pauseMilliseconds plus sentinel.failoverTimeoutMilliseconds, then Kvrocks needs 30 s to stop"
+          errorMessage: "terminationGracePeriodSeconds must be at least 110: the handover of a master can wait 15 s for the Sentinels, then take switchover.pauseMilliseconds plus sentinel.failoverTimeoutMilliseconds, and Kvrocks needs 30 s to stop"
 
   - it: refuses a failover timeout the grace period cannot cover
     set:
       sentinel.failoverTimeoutMilliseconds: 600000
     asserts:
       - failedTemplate:
-          errorMessage: "terminationGracePeriodSeconds must be at least 635: the handover of a master can take switchover.pauseMilliseconds plus sentinel.failoverTimeoutMilliseconds, then Kvrocks needs 30 s to stop"
+          errorMessage: "terminationGracePeriodSeconds must be at least 650: the handover of a master can wait 15 s for the Sentinels, then take switchover.pauseMilliseconds plus sentinel.failoverTimeoutMilliseconds, and Kvrocks needs 30 s to stop"
 
   - it: accepts a grace period just long enough
     set:
       switchover.pauseMilliseconds: 5500
       sentinel.failoverTimeoutMilliseconds: 60000
-      terminationGracePeriodSeconds: 96
+      terminationGracePeriodSeconds: 111
     asserts:
       - notFailedTemplate: {}
 
